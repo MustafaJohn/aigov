@@ -35,7 +35,7 @@ from app.detector.names import (
 from app.detector.patterns import (
     PATTERNS, PLACEHOLDER_PREFIX, PERSON_TITLES_REGEX, PARTICLE_NAME_REGEX, SURNAME_FIRST_REGEX,
     COMPANY_REGEX, BANK_REGEX, PUBLIC_LEGAL_REFERENCE_REGEX, PUBLIC_INSTITUTION_REGEX,
-    GLOSSED_PUBLIC_BODY_REGEX, CITED_CASE_NAME_REGEX, LATE_PERSON_REGEX,
+    GLOSSED_PUBLIC_BODY_REGEX, CITED_CASE_NAME_REGEX, DECEASED_PERSON_REGEX,
 )
 
 # A NER span containing one of these whole words is a court, venue or standard clause heading
@@ -170,6 +170,7 @@ class DetectionEngine:
         doc_lower_words = lowercase_words("\n".join(blocks.values()))
 
         public = self._public_spans(blocks)
+        deceased_spans, deceased_names = self._deceased_info(blocks)
         ner_ids: Set[str] = set()
         cands: List[DetectedEntity] = []
         for bid, text in blocks.items():
@@ -180,18 +181,19 @@ class DetectionEngine:
         cands += self._ner(blocks, ner_ids, doc_lower_words)
 
         cands = self._drop_public(cands, public, ner_ids)
+        cands = self._drop_deceased(cands, deceased_spans, deceased_names)
         parsed = self._reclassify_orgs_as_people(cands)
         cands = self._drop_ordinary_words(cands, ner_ids, parsed, doc_lower_words, blocks)
 
         clusters, assignment = self._cluster_people(cands, parsed, blocks)
         alias_of: Dict[str, str] = {}
         cands += self._defined_term_aliases(blocks, cands, assignment, alias_of)
-        cands += self._person_aliases(blocks, clusters, assignment)
+        cands += self._person_aliases(blocks, clusters, assignment, deceased_spans)
         cands += self._org_aliases(blocks, cands)
 
         kept = self._deduplicate_spans(cands, blocks)
         self._allocate(kept, assignment, block_order, alias_of)
-        kept += self._propagate(kept, blocks, public)
+        kept += self._propagate(kept, blocks, public, deceased_spans)
         self._surface_forms(kept, assignment)
 
         kept.sort(key=lambda e: (block_order.get(e.block_id, 0), e.start))
@@ -220,6 +222,46 @@ class DetectionEngine:
             if s:
                 spans[bid] = s
         return spans
+
+    @staticmethod
+    def _deceased_info(blocks: Dict[str, str]) -> Tuple[Dict[str, List[Tuple[int, int]]], Set[str]]:
+        """
+        Identify spans and full names explicitly marked as deceased ('the late ...', 'Deceased: ...',
+        '... (deceased)'). Under UK GDPR Art 4(1) / DPA 2018 s.3(2), information about deceased
+        individuals is not personal data. Living relatives/executors remain protected.
+        """
+        spans: Dict[str, List[Tuple[int, int]]] = {}
+        names: Set[str] = set()
+        for bid, text in blocks.items():
+            for scan_text in (text, caps_normalised(text)) if needs_caps_pass(text) else (text,):
+                for m in DECEASED_PERSON_REGEX.finditer(scan_text):
+                    g = 1 if m.group(1) else 2
+                    s, e = m.span(g)
+                    spans.setdefault(bid, []).append((s, e))
+                    p = parse_person(text[s:e])
+                    if p.clean:
+                        names.add(p.clean.lower())
+                    if p.first and p.surname:
+                        names.add(f"{p.first} {p.surname}".lower())
+        return spans, names
+
+    @staticmethod
+    def _drop_deceased(cands: List[DetectedEntity], deceased_spans: Dict[str, List[Tuple[int, int]]],
+                       deceased_names: Set[str]) -> List[DetectedEntity]:
+        if not deceased_spans and not deceased_names:
+            return cands
+        kept: List[DetectedEntity] = []
+        for c in cands:
+            if c.type in PATTERNS or (c.type == "ORGANISATION" and has_org_indicator(c.text)):
+                kept.append(c)
+                continue
+            if any(_overlaps((c.start, c.end), ds) for ds in deceased_spans.get(c.block_id, [])):
+                continue
+            p = parse_person(c.text)
+            if p.clean and p.clean.lower() in deceased_names:
+                continue
+            kept.append(c)
+        return kept
 
     # ------------------------------------------------------------------------------------------
     # 2. Candidates
@@ -252,8 +294,6 @@ class DetectionEngine:
             add(m.start(), m.end(), "ORGANISATION", 0.96)
         for m in PERSON_TITLES_REGEX.finditer(text):
             add(m.start(), m.end(), "PERSON", 0.95)
-        for m in LATE_PERSON_REGEX.finditer(text):
-            add(m.start(1), m.end(1), "PERSON", 0.95)
         for m in PARTICLE_NAME_REGEX.finditer(text):
             if not PUBLIC_VENUE_OR_CLAUSE.search(m.group()):
                 add(m.start(), m.end(), "PERSON", 0.92)
@@ -299,7 +339,9 @@ class DetectionEngine:
                     if any(_overlaps((s, e), pc) for pc in postcodes.get(bid, [])) and not has_org_indicator(clean):
                         continue                              # "Leicester LE2 7QP" / "Manchester M60" end an address; not a name
                     if ent.label_ == "PERSON":
-                        if "+" in clean or (clean.isupper() and len(clean) <= 3):
+                        if "+" in clean or "/" in clean or any(c.isdigit() for c in clean) or (clean.isupper() and len(clean) <= 3):
+                            continue
+                        if len(clean.split()) == 1 and (re.match(r"^[A-Z][a-z]+[A-Z]", clean) or (len(ent) == 1 and ent[0].pos_ in ("VERB", "ADJ", "ADV"))):
                             continue
                         if re.search(r"(?i)\s(?:v|vs|and|&)\.?\s", f" {clean} "):
                             continue                          # "John v PATEL" spans two parties
@@ -329,6 +371,10 @@ class DetectionEngine:
                         elif has_org_indicator(clean):
                             cand = _entity(bid, s, e, clean, "ORGANISATION", 0.90)
                         else:
+                            if "+" in clean or "/" in clean or clean.endswith(("&", "+", "/")) or re.fullmatch(r"[A-Z]{2,3}s?", clean):
+                                continue
+                            if len(words) == 1 and (re.match(r"^[A-Z][a-z]+[A-Z]", clean) or (len(ent) == 1 and ent[0].pos_ in ("VERB", "ADJ", "ADV"))):
+                                continue
                             cand = _entity(bid, s, e, clean, "ORGANISATION", 0.75, "uncertain")
                     if cand:
                         ner_ids.add(cand.id)
@@ -438,9 +484,13 @@ class DetectionEngine:
                 continue
             words = [w for w in re.findall(r"[^\W\d_]+", c.text) if len(w) >= 3 and w.lower() not in FUNCTION_WORDS]
             if c.type == "PERSON" and len(c.text.split()) == 1:
-                if (ordinary(c.text) or c.text in place_words) and c.text.lower() not in known_names:
+                if c.text.lower() not in known_names and (
+                    ordinary(c.text) or c.text in place_words or re.search(r"(?:ed|ing)$", c.text)
+                ):
                     continue
             elif c.type == "ORGANISATION":
+                if len(words) == 1 and re.search(r"(?:ed|ing)$", c.text):
+                    continue
                 if words and sum(ordinary(w) for w in words) / len(words) >= 0.75:
                     continue
                 if c.text.isupper() and 2 <= len(c.text) <= 6 and self._is_acronym_of_ordinary_words(c.text, all_text, ordinary):
@@ -555,7 +605,8 @@ class DetectionEngine:
         return clusters, assignment
 
     @staticmethod
-    def _person_aliases(blocks: Dict[str, str], clusters: List[PersonCluster], assignment: Dict[str, PersonCluster]) -> List[DetectedEntity]:
+    def _person_aliases(blocks: Dict[str, str], clusters: List[PersonCluster], assignment: Dict[str, PersonCluster],
+                        deceased_spans: Optional[Dict[str, List[Tuple[int, int]]]] = None) -> List[DetectedEntity]:
         """
         Find every further mention of each person: surname alone, with an honorific, with an
         initial, and the first name alone when no one else in the document shares it. Matches
@@ -583,6 +634,8 @@ class DetectionEngine:
             for bid, text in blocks.items():
                 for form in forms:
                     for m in name_occurrences(text, form):
+                        if deceased_spans and any(_overlaps(m.span(), ds) for ds in deceased_spans.get(bid, [])):
+                            continue
                         p = parse_person(m.group())
                         conf, tier, target = min(0.90, cl.confidence), cl.tier, cl
                         if p.initial and p.initial not in cl.initials:
@@ -605,6 +658,8 @@ class DetectionEngine:
             if cl.first_name and len(cl.first_name) >= 3 and first_count.get(cl.first_name.lower()) == 1:
                 for bid, text in blocks.items():
                     for m in name_occurrences(text, cl.first_name):
+                        if deceased_spans and any(_overlaps(m.span(), ds) for ds in deceased_spans.get(bid, [])):
+                            continue
                         ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.75, "uncertain")
                         out.append(ent)
                         assignment[ent.id] = cl
@@ -672,7 +727,8 @@ class DetectionEngine:
             e.canonical_id, e.placeholder = registry.allocate(e.type, key)
 
     @staticmethod
-    def _propagate(kept: List[DetectedEntity], blocks: Dict[str, str], public: Dict[str, List[Tuple[int, int]]]) -> List[DetectedEntity]:
+    def _propagate(kept: List[DetectedEntity], blocks: Dict[str, str], public: Dict[str, List[Tuple[int, int]]],
+                   deceased_spans: Optional[Dict[str, List[Tuple[int, int]]]] = None) -> List[DetectedEntity]:
         """
         Mask every other occurrence of each detected value with the same placeholder. Without
         this, NER tags 'IHS' in two places and misses three, and the outbound gate then blocks on
@@ -698,6 +754,8 @@ class DetectionEngine:
                     if any(_overlaps(span, t) for t in taken.get(bid, [])):
                         continue
                     if e.type in ("PERSON", "ORGANISATION") and any(_overlaps(span, p) for p in public.get(bid, [])):
+                        continue
+                    if e.type == "PERSON" and deceased_spans and any(_overlaps(span, ds) for ds in deceased_spans.get(bid, [])):
                         continue
                     copy = e.model_copy(update={"id": f"ent_{uuid.uuid4().hex[:10]}", "block_id": bid, "start": span[0],
                                                 "end": span[1], "text": m.group(), "surface_forms": list(e.surface_forms)})
