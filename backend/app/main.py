@@ -1,9 +1,13 @@
 import os
 import logging
+from datetime import datetime, timezone
+from dotenv import load_dotenv
+
+load_dotenv()
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List
+from typing import Dict, List
 
 from app.models import (
     DocumentIR,
@@ -12,12 +16,16 @@ from app.models import (
     OutboundCheckRequest,
     OutboundCheckResponse,
     SummarizeRequest,
-    SummarizeResponse
+    SummarizeResponse,
+    AIOptionsResponse,
+    AuditRecord,
 )
 from app.parser.intake import intake_file
 from app.detector.engine import DetectionEngine
 from app.guard.checker import GuardEngine
 from app.llm.client import execute_llm_summary
+from app.llm.llm_dispatch import get_dispatcher
+from app.llm.audit import record_audit_event
 
 app = FastAPI(
     title="LegalTech AI Governance MVP Backend",
@@ -42,6 +50,7 @@ app.add_middleware(
 )
 
 detection_engine = DetectionEngine()
+dispatcher = get_dispatcher()
 
 class IntakeResponse(BaseModel):
     ir: DocumentIR
@@ -90,25 +99,52 @@ async def upload_document(
 def outbound_check(request: OutboundCheckRequest):
     return GuardEngine.check_outbound(request)
 
+@app.get("/api/llm/options", response_model=AIOptionsResponse)
+def llm_options():
+    return dispatcher.options()
+
+
 @app.post("/api/llm/summarize", response_model=SummarizeResponse)
 async def summarize(request: SummarizeRequest):
-    # 1. Use typed active_entities from request
     active_entities: List[DetectedEntity] = request.active_entities
+    entities_by_type: Dict[str, int] = {}
+    for ent in active_entities:
+        entities_by_type[ent.type] = entities_by_type.get(ent.type, 0) + 1
 
-    # 2. Server-side outbound guard on the document text and the instruction. This is the only
-    #    screening step: it checks every detected value and its aliases, plus every structured
-    #    identifier pattern, in both. (The earlier extra NER pass over the instruction blocked
-    #    ordinary instructions such as "Summarise the GDPR and SRA implications".)
     outbound_res = GuardEngine.check_outbound(OutboundCheckRequest(
         doc_id="server_check",
         protected_text=request.protected_text,
         active_entities=active_entities or [],
         user_prompt=request.instructions or ""
     ))
+    leak_count = len(outbound_res.leaked_items) + len(outbound_res.prompt_leaks)
+
+    def _write_audit(outcome: str, dispatch_res=None, inbound_count: int = 0) -> None:
+        record_audit_event(AuditRecord(
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            tier=request.tier,
+            backend_name=dispatch_res.backend_name if dispatch_res else None,
+            model=dispatch_res.model if dispatch_res else None,
+            region=dispatch_res.region if dispatch_res else None,
+            prompt_tokens=dispatch_res.prompt_tokens if dispatch_res else None,
+            completion_tokens=dispatch_res.completion_tokens if dispatch_res else None,
+            total_tokens=dispatch_res.total_tokens if dispatch_res else None,
+            entities_by_type=entities_by_type,
+            outbound_leak_count=leak_count,
+            inbound_warning_count=inbound_count,
+            outcome=outcome,
+        ))
 
     def blocked(message: str) -> SummarizeResponse:
-        return SummarizeResponse(success=False, summary="", provider=request.provider,
-                                 model=request.model or "unknown", error=message)
+        _write_audit("dispatch_blocked")
+        return SummarizeResponse(
+            success=False,
+            summary="",
+            tier=request.tier,
+            model="",
+            outbound_leak_count=leak_count,
+            error=message,
+        )
 
     if not outbound_res.passed:
         found = outbound_res.leaked_items + [f"{p} (in your instruction)" for p in outbound_res.prompt_leaks]
@@ -118,13 +154,16 @@ async def summarize(request: SummarizeRequest):
         return blocked(f"{outbound_res.explanation} Please confirm these are fine to send: {'; '.join(outbound_res.review_items[:4])}"
                        + (f" and {len(outbound_res.review_items) - 4} more." if len(outbound_res.review_items) > 4 else "."))
 
-    # 3. Dispatch to LLM provider
-    response = await execute_llm_summary(request)
+    # Dispatch to configured tier backend
+    response, dispatch_res = await execute_llm_summary(request)
 
-    # 4. Inbound scan of the AI response: known details and any structured identifier it contains
-    if response.success and response.summary:
+    if not response.success:
+        _write_audit("dispatch_error")
+        return response
+
+    if response.summary:
         response.inbound_warnings = GuardEngine.check_inbound(response.summary, active_entities or [])
-
+    _write_audit("success", dispatch_res, len(response.inbound_warnings))
     return response
 
 if __name__ == "__main__":

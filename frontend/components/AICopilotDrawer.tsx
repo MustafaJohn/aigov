@@ -13,13 +13,13 @@ import {
   RotateCcw,
   Bot
 } from 'lucide-react';
-import { AIChatMessage, SelfPromptAction } from '../lib/types';
+import { AIChatMessage, AITier, SelfPromptAction } from '../lib/types';
 import { downloadTextFile } from '../lib/restore';
 
 interface AICopilotDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onExecutePrompt: (provider: string, apiKey: string, model: string, prompt: string) => Promise<{ summary: string; inbound_warnings?: string[] } | string>;
+  onExecutePrompt: (tier: AITier, prompt: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: any) => void;
   isLoading: boolean;
 }
@@ -85,9 +85,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
 }) => {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [customInput, setCustomInput] = useState<string>('');
-  const [provider, setProvider] = useState<'demo' | 'openai' | 'anthropic' | 'gemini'>('demo');
-  const [apiKey, setApiKey] = useState<string>('');
-  const [model, setModel] = useState<string>('demo-fast');
+  const [tier] = useState<AITier>('demo');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -103,7 +101,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(provider, apiKey, model, item.prompt);
+      const res = await onExecutePrompt(tier, item.prompt);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,
@@ -142,7 +140,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(provider, apiKey, model, promptText);
+      const res = await onExecutePrompt(tier, promptText);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,

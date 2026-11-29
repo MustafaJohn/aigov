@@ -218,14 +218,12 @@ export default function Home() {
 
   // AI Prompt Execution
   const handleExecutePrompt = async (
-    provider: string,
-    apiKey: string,
-    selectedModel: string,
+    tier: 'demo' | 'standard' | 'private',
     prompt: string
-  ): Promise<{ summary: string; inbound_warnings: string[] }> => {
+  ): Promise<{ summary: string; inbound_warnings: string[]; display_location?: string }> => {
     if (!docIR) throw new Error('No document loaded.');
     if (!gatePassed) throw new Error(gateReason || 'Complete the review before using AI.');
-    setCurrentProvider(provider);
+    setCurrentProvider(tier);
 
     const compiledProtectedText = compileProtectedDocument(
       docIR.blocks,
@@ -237,9 +235,7 @@ export default function Home() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        provider,
-        api_key: apiKey,
-        model: selectedModel,
+        tier,
         protected_text: compiledProtectedText,
         instructions: prompt,
         active_entities: entities.filter((e) => e.is_active),
@@ -259,6 +255,7 @@ export default function Home() {
     return {
       summary: data.summary,
       inbound_warnings: data.inbound_warnings || [],
+      display_location: data.display_location,
     };
   };
 

@@ -298,7 +298,9 @@ class DetectionEngine:
             if not PUBLIC_VENUE_OR_CLAUSE.search(m.group()):
                 add(m.start(), m.end(), "PERSON", 0.92)
         for m in CAPS_HEADING_REGEX.finditer(original):
-            add(m.start(1), m.end(1), "PERSON", 0.95)
+            tokens = m.group(1).split()
+            if not any(self.nlp.vocab[t.lower()].is_stop for t in tokens):
+                add(m.start(1), m.end(1), "PERSON", 0.95)
         for m in SURNAME_FIRST_REGEX.finditer(original):
             add(m.start(), m.end(), "PERSON", 0.90)
         for m in ROLE_PREFIX_REGEX.finditer(text):
@@ -325,7 +327,13 @@ class DetectionEngine:
                 for seg_text, seg_start in self._split_lines(original[ent.start_char:ent.end_char], ent.start_char):
                     clean = re.sub(r"\s*\([^)]*\)?", "", seg_text)
                     clean = re.sub(r"^[•\-\*\s|:]+|[•\-\*\s|:]+$", "", clean).strip()
-                    if len(clean) < 2 or re.fullmatch(r"[\d.\s\-_/]+", clean) or re.match(r"^\d+\.\d+", clean):
+                    if len(clean) < 2 or clean.islower() or re.fullmatch(r"[\d.\s\-_/]+", clean) or re.match(r"^\d+\.\d+", clean):
+                        continue
+                    ent_tokens = [t for t in ent if not t.is_space]
+                    if ent_tokens and all(
+                        t.is_stop or t.pos_ in ("DET", "ADP", "CCONJ", "SCONJ", "PRON", "AUX", "PART", "PUNCT")
+                        for t in ent_tokens
+                    ):
                         continue
                     low = clean.lower()
                     if all(w in LABEL_WORDS for w in re.findall(r"[\w.-]+", low)) or PUBLIC_VENUE_OR_CLAUSE.search(clean):
