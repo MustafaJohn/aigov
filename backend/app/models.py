@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from pydantic import BaseModel, Field
 
 class Span(BaseModel):
@@ -79,9 +79,7 @@ class OutboundCheckResponse(BaseModel):
     explanation: str
 
 class SummarizeRequest(BaseModel):
-    provider: str  # openai, anthropic, gemini
-    api_key: str
-    model: Optional[str] = None
+    tier: Literal["demo", "standard", "private"] = "demo"
     protected_text: str
     instructions: Optional[str] = "Provide a concise legal summary of the following document."
     active_entities: List[DetectedEntity] = Field(default_factory=list)
@@ -90,7 +88,35 @@ class SummarizeRequest(BaseModel):
 class SummarizeResponse(BaseModel):
     success: bool
     summary: str
-    provider: str
-    model: str
+    tier: str = "demo"
+    model: str = ""
+    display_location: Optional[str] = None
+    outbound_leak_count: int = 0
     inbound_warnings: List[str] = Field(default_factory=list)
     error: Optional[str] = None
+
+class AIOptionInfo(BaseModel):
+    tier: Literal["demo", "standard", "private"]
+    enabled: bool
+    label: str
+    privacy_label: str
+    region: str
+    display_location: str
+
+class AIOptionsResponse(BaseModel):
+    allow_client_tier_selection: bool = True
+    options: List[AIOptionInfo] = Field(default_factory=list)
+
+class AuditRecord(BaseModel):
+    timestamp: str
+    tier: str
+    backend_name: Optional[str] = None
+    model: Optional[str] = None
+    region: Optional[str] = None
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+    entities_by_type: Dict[str, int] = Field(default_factory=dict)
+    outbound_leak_count: int = 0
+    inbound_warning_count: int = 0
+    outcome: Literal["success", "dispatch_blocked", "dispatch_error"]

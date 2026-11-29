@@ -21,14 +21,43 @@ import {
   Key,
   RotateCcw
 } from 'lucide-react';
-import { Block, DetectedEntity, SelfPromptAction, AIChatMessage } from '../lib/types';
+import { Block, DetectedEntity, SelfPromptAction, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
 import { compileProtectedDocument, downloadTextFile, restoreProtectedText } from '../lib/restore';
+
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+
+const DEFAULT_OPTIONS: AIOptionInfo[] = [
+  {
+    tier: 'demo',
+    enabled: true,
+    label: 'Instant Demo',
+    privacy_label: 'Offline simulated legal briefing (no external AI call)',
+    region: 'local-sim',
+    display_location: 'Offline Demo',
+  },
+  {
+    tier: 'private',
+    enabled: false,
+    label: 'Private Cloud Model',
+    privacy_label: 'Dedicated model in a UK data centre, operated under our contract',
+    region: 'uk-dedicated',
+    display_location: 'Private model, UK',
+  },
+  {
+    tier: 'standard',
+    enabled: false,
+    label: 'Cloud AI',
+    privacy_label: 'Cloud API (Standard)',
+    region: 'eu-west',
+    display_location: 'Cloud AI (EU)',
+  },
+];
 
 interface AILegalStudioProps {
   blocks: Block[];
   entities: DetectedEntity[];
   includeHidden: boolean;
-  onExecutePrompt: (provider: string, apiKey: string, model: string, prompt: string) => Promise<{ summary: string; inbound_warnings?: string[] } | string>;
+  onExecutePrompt: (tier: AITier, prompt: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: any) => void;
   isLoading: boolean;
 }
@@ -94,17 +123,30 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
   onAddToNotes,
   isLoading,
 }) => {
-  const [provider, setProvider] = useState<'demo' | 'openai' | 'anthropic' | 'gemini'>('demo');
-  const [apiKey, setApiKey] = useState<string>('');
-  const [model, setModel] = useState<string>('demo-legal-fast');
+  const [tier, setTier] = useState<AITier>('demo');
+  const [aiOptions, setAiOptions] = useState<AIOptionInfo[]>(DEFAULT_OPTIONS);
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [chatHistory, setChatHistory] = useState<AIChatMessage[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showConfig, setShowConfig] = useState<boolean>(false);
   const [outputViewMode, setOutputViewMode] = useState<Record<string, 'restored' | 'raw' | 'side_by_side'>>({});
 
+  useEffect(() => {
+    let active = true;
+    fetch(`${BACKEND_URL}/api/llm/options`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: AIOptionsResponse | null) => {
+        if (active && data?.options?.length) {
+          setAiOptions(data.options);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const activeEntities = entities.filter((e) => e.is_active);
   const compiledText = compileProtectedDocument(blocks, entities, includeHidden);
+  const selectedOption = aiOptions.find((o) => o.tier === tier) || aiOptions[0];
 
   // Self-prompt trigger
   const handleTriggerSelfPrompt = async (item: SelfPromptAction) => {
@@ -119,14 +161,16 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
     setChatHistory((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(provider, apiKey, model, item.prompt);
+      const res = await onExecutePrompt(tier, item.prompt);
       const summaryText = typeof res === 'string' ? res : res.summary;
       const inboundWarnings = typeof res === 'object' ? (res.inbound_warnings || []) : [];
+      const displayLocation = typeof res === 'object' ? res.display_location : undefined;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,
         sender: 'assistant',
         text: summaryText,
         inbound_warnings: inboundWarnings,
+        display_location: displayLocation,
         promptTitle: item.title,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
@@ -160,14 +204,16 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
     setChatHistory((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(provider, apiKey, model, promptText);
+      const res = await onExecutePrompt(tier, promptText);
       const summaryText = typeof res === 'string' ? res : res.summary;
       const inboundWarnings = typeof res === 'object' ? (res.inbound_warnings || []) : [];
+      const displayLocation = typeof res === 'object' ? res.display_location : undefined;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,
         sender: 'assistant',
         text: summaryText,
         inbound_warnings: inboundWarnings,
+        display_location: displayLocation,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setChatHistory((prev) => [...prev, aiMsg]);
@@ -224,7 +270,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
           >
             <Key className="w-3.5 h-3.5 text-slate-500" />
             <span className="font-medium">
-              Provider: <strong className="capitalize">{provider}</strong>
+              AI Mode: <strong>{selectedOption?.label || tier}</strong>
             </span>
           </button>
 
@@ -242,63 +288,50 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
         </div>
       </div>
 
-      {/* Collapsible Provider & BYOK Settings */}
+      {/* Collapsible AI Deployment & Privacy Mode Settings */}
       {showConfig && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-2xs space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-              AI Provider & BYOK Settings
+              AI Deployment &amp; Privacy Mode
             </h4>
-            <span className="text-[11px] text-slate-400">API keys held in temporary browser memory only</span>
+            <span className="text-[11px] text-slate-400">Managed server-side — no API keys required</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            {(['demo', 'openai', 'anthropic', 'gemini'] as const).map((p) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {aiOptions.map((opt) => (
               <label
-                key={p}
-                className={`border rounded-xl p-3 cursor-pointer transition-all flex flex-col justify-between ${
-                  provider === p
-                    ? 'border-indigo-600 bg-indigo-50/40 text-indigo-950 font-semibold'
-                    : 'border-slate-200 hover:border-slate-300 text-slate-700'
+                key={opt.tier}
+                className={`border rounded-xl p-3 transition-all flex flex-col justify-between ${
+                  !opt.enabled
+                    ? 'border-slate-200 bg-slate-50/60 text-slate-400 cursor-not-allowed'
+                    : tier === opt.tier
+                    ? 'border-indigo-600 bg-indigo-50/40 text-indigo-950 font-semibold cursor-pointer'
+                    : 'border-slate-200 hover:border-slate-300 text-slate-700 cursor-pointer'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase">{p === 'demo' ? '⚡ Instant Demo' : p}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">{opt.label}</span>
+                  {!opt.enabled && (
+                    <span className="text-[10px] font-medium bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded">
+                      Unavailable
+                    </span>
+                  )}
                   <input
                     type="radio"
-                    name="provider_select"
-                    checked={provider === p}
-                    onChange={() => {
-                      setProvider(p);
-                      if (p === 'demo') setModel('demo-fast');
-                      if (p === 'openai') setModel('gpt-4o-mini');
-                      if (p === 'anthropic') setModel('claude-3-5-sonnet-20241022');
-                      if (p === 'gemini') setModel('gemini-1.5-flash');
-                    }}
+                    name="tier_select"
+                    disabled={!opt.enabled}
+                    checked={tier === opt.tier}
+                    onChange={() => setTier(opt.tier)}
                     className="sr-only"
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  {p === 'demo' ? 'Works instantly without API keys' : `Bring your own ${p} key`}
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  {opt.privacy_label}
                 </p>
               </label>
             ))}
           </div>
-
-          {provider !== 'demo' && (
-            <div className="pt-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {provider.toUpperCase()} API Key:
-              </label>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={`sk-... for ${provider}`}
-                className="w-full text-xs font-mono px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-              />
-            </div>
-          )}
         </div>
       )}
 
@@ -445,6 +478,11 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
 
                       {/* View Switcher & Restoration Status Banner (Deliverable 9) */}
                       <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                        {msg.display_location && (
+                          <span className="text-[11px] text-slate-600 font-medium">
+                            Processed by: <strong className="text-slate-800">{msg.display_location}</strong>
+                          </span>
+                        )}
                         <div className="flex items-center space-x-1">
                           <span className="text-[11px] font-semibold text-slate-500 mr-1">View:</span>
                           <button
@@ -541,7 +579,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
         <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex items-center justify-center space-x-3 text-indigo-900 text-xs">
           <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
           <span className="font-medium">
-            Generating legal analysis safely using {provider.toUpperCase()}...
+            Generating legal analysis safely using {selectedOption?.label || tier}...
           </span>
         </div>
       )}

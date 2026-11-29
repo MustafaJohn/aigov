@@ -1,0 +1,41 @@
+{
+  "disallowed_private_hosts": [
+    "api.openai.com",
+    "api.anthropic.com",
+    "generativelanguage.googleapis.com",
+    "openrouter.ai"
+  ],
+  "backends": [
+    {
+      "name": "cloud-standard",
+      "tier": "standard",
+      "protocol": "openai_compat",
+      "base_url_env": "STANDARD_LLM_BASE_URL",
+      "default_base_url": "https://api.openai.com/v1",
+      "api_key_env": "STANDARD_LLM_API_KEY",
+      "model_env": "STANDARD_LLM_MODEL",
+      "default_model": "gpt-4o-mini",
+      "max_tokens_param": "max_completion_tokens",
+      "max_tokens": 2000,
+      "region": "eu-west",
+      "privacy_label": "Cloud API (Standard)",
+      "display_location": "Cloud AI (EU)"
+    },
+    {
+      "name": "cloud-private-gpu",
+      "tier": "private",
+      "protocol": "openai_compat",
+      "base_url_env": "PRIVATE_LLM_BASE_URL",
+      "default_base_url": "",
+      "api_key_env": "PRIVATE_LLM_API_KEY",
+      "model_env": "PRIVATE_LLM_MODEL",
+      "default_model": "Qwen/Qwen2.5-7B-Instruct",
+      "allowed_hosts_env": "PRIVATE_LLM_ALLOWED_HOSTS",
+      "max_tokens_param": "max_tokens",
+      "max_tokens": 2000,
+      "region": "uk-dedicated",
+      "privacy_label": "Dedicated model in a UK data centre, operated under our contract",
+      "display_location": "Private model, UK"
+    }
+  ]
+}

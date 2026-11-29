@@ -3,7 +3,16 @@ End-to-end through FastAPI: upload -> redact every detected span -> summarise (d
 Covers the lawyer's IHS case and the instruction false positives.
 """
 import os, sys
-import pytest
+os.environ.setdefault("ALLOW_EXAMPLE_BACKENDS_CONFIG", "true")
+try:
+    import pytest
+except ImportError:
+    class _MockPytest:
+        class mark:
+            @staticmethod
+            def parametrize(*args, **kwargs):
+                return lambda fn: fn
+    pytest = _MockPytest()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 sys.path.insert(0, os.path.dirname(__file__))
 from fastapi.testclient import TestClient          # noqa: E402
@@ -24,7 +33,7 @@ def _upload(text):
 
 def _summarise(ir, det, instructions, ack=False):
     return client.post("/api/llm/summarize", json={
-        "provider": "anthropic", "api_key": "demo", "protected_text": protected_text(ir, det),
+        "tier": "demo", "protected_text": protected_text(ir, det),
         "instructions": instructions, "active_entities": [e.model_dump() for e in det.entities],
         "acknowledged_review_items": ack}).json()
 

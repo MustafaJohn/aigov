@@ -87,6 +87,22 @@ export interface SelfPromptAction {
   prompt: string;
 }
 
+export type AITier = 'demo' | 'standard' | 'private';
+
+export interface AIOptionInfo {
+  tier: AITier;
+  enabled: boolean;
+  label: string;
+  privacy_label: string;
+  region: string;
+  display_location: string;
+}
+
+export interface AIOptionsResponse {
+  allow_client_tier_selection: boolean;
+  options: AIOptionInfo[];
+}
+
 export interface AIChatMessage {
   id: string;
   sender: 'user' | 'assistant';
@@ -94,6 +110,7 @@ export interface AIChatMessage {
   timestamp: string;
   promptTitle?: string;
   inbound_warnings?: string[];
+  display_location?: string;
 }
 
 export interface AuditRecord {
