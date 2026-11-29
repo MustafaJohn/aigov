@@ -45,9 +45,28 @@ PATTERNS = {
     },
     "PHYSICAL_ADDRESS": {
         "regex": re.compile(
-            r"\b\d{1,4}\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Street|Road|Avenue|Lane|Drive|Grove|Way|Close|Gardens|Court|Boulevard|Hill|Walk|Terrace|Square|Crescent)(?:,\s*[A-Z][a-z]+)?\b"
+            r"\b(?:(?:Flat|Apartment|Apt\.?|Unit|Suite|Room|House)\s+[A-Za-z0-9-]+\s*,\s*)?"
+            r"\d{1,4}[A-Za-z]?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+"
+            r"(?:Street|Road|Avenue|Lane|Drive|Grove|Way|Close|Gardens|Court|Boulevard|Hill|Walk|Terrace|Square|Crescent|Place|Mews|Row|Green|Park|Rise|View|Vale|Parade|Wharf|Quay|Circus|Broadway|Alley|Heath|Common|Mount|Ridge|Estate)"
+            r"(?:,\s*[A-Z][a-z]+)?\b"
         ),
         "label": "Street Address",
+    },
+    "LOCATION_COORDS": {
+        "regex": re.compile(
+            r"(?i:(?:lat(?:itude)?|lon(?:gitude)?|gps|location|coords?|coordinates?)[ \t]*[:\-–]?[ \t]*)?"
+            r"(-?\d{1,2}\.\d{4,8}[ \t]*°?[ \t]*[NS]?[ \t]*[,;][ \t]*-?\d{1,3}\.\d{4,8}[ \t]*°?[ \t]*[EW]?)\b"
+        ),
+        "label": "Location Coordinates",
+    },
+    "ONLINE_ID": {
+        "regex": re.compile(
+            r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b"
+            r"|\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"
+            r"|(?<![\w.])@[A-Za-z][A-Za-z0-9_.]{2,29}\b(?!\.[A-Za-z]{2,})"
+            r"|(?i:\b(?:username|user\s+id|handle|online\s+(?:tag|id|identifier)|cookie\s+id|device\s+id|imei|imsi|mac\s+address|ip\s+address|social\s+media|linkedin|twitter|instagram)[ \t]*[:\-–][ \t]*)([A-Za-z0-9@_/-][A-Za-z0-9@._/-]{2,59}(?<![.:]))"
+        ),
+        "label": "Online Identifier",
     },
     "EMAIL": {
         "regex": re.compile(r"\b[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+\b"),
@@ -109,9 +128,10 @@ PATTERNS = {
         # Values must contain a digit, so "reference to Article 3" or "Ref: see above" never match.
         "regex": re.compile(
             r"(?i:\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|"
-            r"transaction|order|invoice|payment|account\s+ref|visa\s+application|certificate|registration|licence|permit)\s*(?:no\b\.?|number|num|id|ref(?:erence)?\b)?|"
-            r"UAN|GWF|BRP(?:\s+(?:no\b\.?|number))?|UTR|NHS(?:\s+(?:no\b\.?|number|id))?)\.?\s*(?:is\s+)?[:#]?\s*)"
-            r"((?=[A-Z0-9\-/.\s]*\d)[A-Z0-9][A-Z0-9\-/.]{2,10}\s+\d{6,12}[A-Z]?|(?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{4,24}[A-Z0-9]|\d{3}[\s.-]?\d{3}[\s.-]?\d{4})(?![\w-])"
+            r"student|employee|staff|payroll|personnel|participant|subject|donor|pseudonym|council\s+tax|pension|tax|national|"
+            r"transaction|order|invoice|payment|account\s+ref|visa\s+application|certificate|registration|licence|permit|id)\s*(?:no\b\.?|number|num|id|code|ref(?:erence)?\b)?|"
+            r"UAN|GWF|BRP(?:\s+(?:no\b\.?|number))?|UTR|PAYE(?:\s+ref)?|NHS(?:\s+(?:no\b\.?|number|id))?)\.?\s*(?:is\s+)?[:#]?\s*)"
+            r"((?=[A-Z0-9\-/.\s]*\d)[A-Z0-9][A-Z0-9\-/.]{2,10}\s+\d{6,12}[A-Z]?|(?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{4,24}[A-Z0-9]|\d{3}[\s.-]?\d{3}[\s.-]?\d{4}|(?=[A-Z0-9\-/]*\d)[A-Z0-9][A-Z0-9\-/]{1,12})(?![\w-])"
             r"|\b(?:IHS|GWF|BRP|UAN|UTR)[-\s]?\d{6,12}[A-Z]?\b"
             r"|\b[A-Z]{2,5}\d{6,12}[A-Z]?\b"
             r"|\b\d{4}(?:[-\s]\d{4}){3}\b"
@@ -129,15 +149,58 @@ PATTERNS = {
             r"(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{2,4})\b"
         ),
         "label": "Date of Birth",
-    }
+    },
+    # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment)
+    "HEALTH_DATA": {
+        "regex": re.compile(
+            r"(?i:\b(?:diagnosis|medical\s+condition|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|mental\s+health|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|treated\s+for|prescribed|hospitalised\s+(?:for|with)|medical\s+history\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
+        ),
+        "label": "Health Data",
+    },
+    # UK GDPR Article 9: Genetic & biometric data used for identification
+    "BIOMETRIC_GENETIC": {
+        "regex": re.compile(
+            r"(?i:\b(?:dna\s+(?:profile|sample|sequence|match|test)|genetic\s+(?:data|marker|test|profile|condition)|fingerprint(?:\s+(?:id|template|scan|data))?|face\s+scan|facial\s+recognition(?:\s+(?:id|template))?|retinal\s+scan|iris\s+scan|voiceprint|biometric\s+(?:data|id|template|identifier))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"|\b(?:DNA\s+profile|fingerprint\s+template|biometric\s+ID)\s+[A-Z0-9-]{4,24}\b"
+        ),
+        "label": "Biometric/Genetic Data",
+    },
+    # UK GDPR Article 9: Race/ethnicity, political opinions, religion/beliefs, trade union, sexual orientation
+    "SPECIAL_CATEGORY": {
+        "regex": re.compile(
+            r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"|(?i:\bmember\s+of\s+(?:the\s+)?)([A-Z][A-Za-z\s&-]{2,40}?\s+(?:Union|Party))\b"
+            r"|\b(?:UNISON|UNITE|GMB|RMT|NASUWT|NEU|BMA|TUC)\s+(?:member|rep(?:resentative)?|steward)\b"
+        ),
+        "label": "Special Category Data",
+    },
+    # UK GDPR Article 10 & DPA 2018 s.11(2): Criminal convictions, offences, alleged offences, sentencing
+    "CRIMINAL_DATA": {
+        "regex": re.compile(
+            r"(?i:\b(?:criminal\s+(?:record|conviction|offence|charge|history)|conviction|alleged\s+offence|offence|sentenc(?:e|ing)|bail\s+conditions?)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{1,98}\S)"
+            r"|(?i:\b(?:convicted\s+of|charged\s+with|arrested\s+for|pleaded\s+guilty\s+to|sentenced\s+to)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([^\n.;]{2,78}\S)"
+        ),
+        "label": "Criminal Offence Data",
+    },
+    # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, qualifications, job title, hobbies
+    "PERSONAL_ATTRIBUTE": {
+        "regex": re.compile(
+            r"(?i:\b(?:salary|remuneration|annual\s+pay|wage|income|job\s+title|occupation|qualifications?|hobbies|interests|height|weight|eye\s+colour|hair\s+colour|marital\s+status|next\s+of\s+kin)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+        ),
+        "label": "Personal Attribute",
+    },
 }
 
 # Placeholder prefix per entity type: what the LLM sees, e.g. [PERSON 1], [REF 2]
 PLACEHOLDER_PREFIX = {
     "PERSON": "PERSON", "ORGANISATION": "ORG", "NI_NUMBER": "NI NUMBER", "SORT_CODE": "SORT CODE",
     "ACCOUNT_NUMBER": "ACCOUNT", "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
+    "LOCATION_COORDS": "LOCATION", "ONLINE_ID": "ONLINE ID",
     "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE",
     "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "REFERENCE": "REF",
+    "HEALTH_DATA": "HEALTH", "BIOMETRIC_GENETIC": "BIOMETRIC", "SPECIAL_CATEGORY": "SPECIAL CATEGORY",
+    "CRIMINAL_DATA": "CRIMINAL", "PERSONAL_ATTRIBUTE": "ATTRIBUTE",
 }
 # Only placeholders this system issues are treated as already masked; "[JOHN SMITH]" is not a placeholder.
 PLACEHOLDER_REGEX = re.compile(r"\[(?:" + "|".join(sorted(set(PLACEHOLDER_PREFIX.values()), key=len, reverse=True)) + r") \d+\]")
@@ -150,8 +213,12 @@ PERSON_TITLES_REGEX = re.compile(
     rf"\b(?:Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Prof\.?|Lord|Lady|Sir|Dame|Justice|Judge|Baroness|Master|Hon\.?)[ \t]+(?:{PARTICLE_RE}[ \t]+)*{_NAME_SEQ}(?!\w)"
 )
 
-# A deceased person: "the late Margaret Anne Foster", "Deceased: John Smith"
-LATE_PERSON_REGEX = re.compile(rf"(?i:\bthe\s+late|\bdeceased\s*:)[ \t]+({_NAME_SEQ})(?!\w)")
+# A deceased person: "the late Margaret Anne Foster", "Deceased: John Smith", "John Smith (deceased)".
+# Under UK GDPR Art 4(1) / DPA 2018 s.3(2), information about people who have died is NOT personal data.
+DECEASED_PERSON_REGEX = re.compile(
+    rf"(?i:\b(?:the\s+late|estate\s+of\s+(?:the\s+)?late|deceased\s*[:\-–])[ \t]+)({_NAME_SEQ})(?!\w)"
+    rf"|({_NAME_SEQ})[ \t]*(?:\(\s*(?i:deceased)\s*\)|,[ \t]*(?i:deceased)\b)"
+)
 
 # Given name + particle surname spaCy misses: "Siobhan Ní Bhriain", "Pieter van der Berg"
 PARTICLE_NAME_REGEX = re.compile(rf"\b{_NAME}[ \t]+(?:{PARTICLE_RE}[ \t]+)+{_NAME}(?!\w)")

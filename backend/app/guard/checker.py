@@ -17,7 +17,7 @@ from typing import List, Tuple
 
 from app.models import OutboundCheckRequest, OutboundCheckResponse, DetectedEntity
 from app.detector.names import is_strong_form, name_in, org_stem, person_forms
-from app.detector.patterns import PATTERNS, PLACEHOLDER_REGEX
+from app.detector.patterns import PATTERNS, PLACEHOLDER_REGEX, DECEASED_PERSON_REGEX
 
 # Structured patterns the guard checks on raw text. Amounts are excluded: a figure on its own
 # identifies no one, and blocking every "£250,000" in an instruction makes the tool unusable.
@@ -46,22 +46,38 @@ class GuardEngine:
     def _unmask(text: str) -> str:
         return PLACEHOLDER_REGEX.sub(" ", text or "")
 
+    @staticmethod
+    def _without_deceased(text: str) -> str:
+        """Blank out names explicitly marked as deceased ('the late ...', '... (deceased)') before checking PERSON forms."""
+        from app.detector.engine import caps_normalised, needs_caps_pass
+        src = caps_normalised(text) if needs_caps_pass(text) else text
+        chars = list(text)
+        for m in DECEASED_PERSON_REGEX.finditer(src):
+            g = 1 if m.group(1) else 2
+            s, e = m.span(g)
+            chars[s:e] = [" "] * (e - s)
+        return "".join(chars)
+
     @classmethod
     def _scan(cls, text: str, entities: List[DetectedEntity]) -> Tuple[List[str], List[str]]:
         """Returns (blocking findings, review findings) for one piece of text."""
         block, review = [], []
+        person_text = cls._without_deceased(text)
         for ent in entities:
+            scan_target = person_text if ent.type.upper() == "PERSON" else text
             for form in cls.get_surface_forms(ent):
-                if not name_in(text, form):
+                if not name_in(scan_target, form):
                     continue
                 item = f"{_label(ent.type)} '{form}'" + (f" (part of '{ent.text}')" if form != ent.text else "")
-                strong = ent.type.upper() != "PERSON" or is_strong_form(form, ent.text, text)
+                strong = ent.type.upper() != "PERSON" or is_strong_form(form, ent.text, scan_target)
                 (block if strong else review).append(item)
         for name in GUARDED_PATTERNS:
             p = PATTERNS[name]
             for m in p["regex"].finditer(text):
                 g = next((i for i in range(1, (p["regex"].groups or 0) + 1) if m.group(i)), 0)
-                value = m.group(g)
+                value = m.group(g).strip()
+                if not value:
+                    continue
                 if p.get("validate") and not p["validate"](value):
                     continue
                 block.append(f"{p['label'].lower()} '{value}'")

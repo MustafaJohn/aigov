@@ -94,7 +94,7 @@ CASES = [
          must_mask=["P. Smith", "Peter Smith", "John Smith"], must_not_mask=[]),
 
     dict(name="deceased_heading", text="ESTATE OF THE LATE MARGARET ANNE FOSTER\n\nExecutors: Mr Robert Foster (son). Contact Robert on robert.foster@example.net.",
-         must_mask=["MARGARET ANNE FOSTER", "Robert Foster", "robert.foster@example.net"], must_not_mask=["ESTATE"]),
+         must_mask=["Robert Foster", "robert.foster@example.net"], must_not_mask=["ESTATE", "MARGARET ANNE FOSTER"]),
     dict(name="company_with_brackets", text="BETWEEN\nDEREK ANTHONY HOLLOWAY\nClaimant\n-and-\nSUNRISE LETTINGS (NORTH WEST) LIMITED\nDefendant\n\nORDER\n\nIN THE COUNTY COURT AT MANCHESTER. Hearing at 1 Bridge Street, Manchester M60 9DJ.",
          must_mask=["DEREK ANTHONY HOLLOWAY", "SUNRISE LETTINGS (NORTH WEST) LIMITED", "M60 9DJ"], must_not_mask=["ORDER", "MANCHESTER"]),
     dict(name="name_in_email_not_ordinary", text="Name: MS AMARA OKONKWO. Okonkwo confirmed by email to amara.okonkwo@example.com.",
@@ -141,5 +141,5 @@ SAME_PERSON = [
     ("possessive", "P. Smith", "Peter Smith"),
     ("name_of_address", "Oluwaseun Adeyemi", "Oluwaseun Adeyemi"),
 ]
-DIFFERENT_PEOPLE = [("deceased_heading", "MARGARET ANNE FOSTER", "Mr Robert Foster"), ("relative_is_other_person", "Mrs Vance", "Jonathan Vance"), ("possessive", "Peter Smith", "John Smith"),
+DIFFERENT_PEOPLE = [("relative_is_other_person", "Mrs Vance", "Jonathan Vance"), ("possessive", "Peter Smith", "John Smith"),
                     ("spouses", "Mrs Hale", "Daniel Hale"), ("surname_first", "SMITH, John", "PATEL, Meena")]
