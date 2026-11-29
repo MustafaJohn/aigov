@@ -497,7 +497,7 @@ class DetectionEngine:
                 ):
                     continue
             elif c.type == "ORGANISATION":
-                if not words or (len(words) == 1 and re.search(r"(?:ed|ing)$", c.text)):
+                if len(words) == 1 and re.search(r"(?:ed|ing)$", c.text):
                     continue
                 if words and sum(ordinary(w) for w in words) / len(words) >= 0.75:
                     continue
