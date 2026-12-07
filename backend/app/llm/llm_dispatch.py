@@ -11,8 +11,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, Timeout
 
 from app.models import AIOptionInfo, AIOptionsResponse
 
@@ -83,7 +82,7 @@ class Backend:
         if client is not None:
             self._client = client
         else:
-            timeout = httpx.Timeout(connect=5.0, read=120.0, write=15.0, pool=5.0)
+            timeout = Timeout(connect=5.0, read=120.0, write=15.0, pool=5.0)
             self._client = AsyncOpenAI(
                 base_url=cfg.base_url,
                 api_key=cfg.api_key or "not-required",
