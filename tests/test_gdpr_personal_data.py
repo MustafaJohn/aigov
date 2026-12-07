@@ -11,7 +11,10 @@ Covers every condition in the legal guideline:
 import os
 import sys
 
-import pytest
+try:
+    import pytest
+except ImportError:  # Allow standalone execution without pytest installed
+    pytest = None
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
@@ -137,10 +140,33 @@ GDPR_CASES = [
         must_mask=[],
         must_not_mask=["Article 9", "race", "religion", "health", "trade union membership", "12%"],
     ),
+    dict(
+        name="spec_vehicle_physiological_mental_indirect_and_criminal_investigation",
+        text=(
+            "Accident report for Ms Nadia Patel. Vehicle reg: BD21 XYZ. "
+            "Heart rate: 118 bpm. Blood pressure: 150/95 mmHg. "
+            "Mental health assessment: Acute stress reaction. "
+            "Philosophical belief: Ethical veganism. "
+            "Employer: Northgate Logistics. Department: Regional Operations. "
+            "Dismissal date: 14 March 2025. Pension: Defined Benefit Scheme. "
+            "Spouse: Tariq Patel. He was suspected of fraud and under investigation for false accounting."
+        ),
+        must_mask=[
+            "Nadia Patel", "BD21 XYZ", "118 bpm", "150/95 mmHg",
+            "Acute stress reaction", "Ethical veganism", "Northgate Logistics",
+            "Regional Operations", "14 March 2025", "Defined Benefit Scheme",
+            "Tariq Patel", "fraud", "false accounting",
+        ],
+        must_not_mask=[],
+    ),
 ]
 
 
-@pytest.mark.parametrize("case", GDPR_CASES, ids=lambda c: c["name"])
+def _parametrize_gdpr(fn):
+    return pytest.mark.parametrize("case", GDPR_CASES, ids=lambda c: c["name"])(fn) if pytest else fn
+
+
+@_parametrize_gdpr
 def test_gdpr_must_mask_and_gate_parity(case):
     ir = _make_ir(case["text"], case["name"])
     det = ENGINE.detect(ir)
@@ -181,3 +207,12 @@ def test_gdpr_outbound_blocks_unmasked_special_category_and_online_id():
     )
     assert not gate.passed
     assert len(gate.leaked_items) >= 3
+
+
+if __name__ == "__main__":
+    for case in GDPR_CASES:
+        test_gdpr_must_mask_and_gate_parity(case)
+        print(f"[PASS] {case['name']}")
+    test_gdpr_outbound_blocks_unmasked_special_category_and_online_id()
+    print("[PASS] test_gdpr_outbound_blocks_unmasked_special_category_and_online_id")
+    print(f"ALL {len(GDPR_CASES) + 1} GDPR PERSONAL DATA TESTS PASSING!")

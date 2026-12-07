@@ -113,6 +113,14 @@ PATTERNS = {
         "regex": re.compile(r"(?i:\b(?:driving\s+licence|driver\s+licence|licence\s+no\.?)\s*[:#-]?\s*)([A-Z0-9\s]{8,18})\b|\b([A-Z]{5}\d{6}[A-Z0-9]{5})\b"),
         "label": "Driving Licence No.",
     },
+    # UK GDPR Art 4(1) Direct Identifier: Vehicle registration numbers (labelled or standard UK DVLA format)
+    "VEHICLE_REG": {
+        "regex": re.compile(
+            r"(?i:\b(?:vehicle\s+(?:reg(?:istration)?(?:\s+(?:no\.?|number))?|plate)|number\s+plate|reg(?:istration)?\s+(?:no\.?|number|plate)|vrn)\s*[:#\-–]?\s*)([A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
+            r"|\b([A-HJ-PR-Y]{2}\d{2}\s?[A-HJ-PR-Z]{3})\b"
+        ),
+        "label": "Vehicle Registration",
+    },
     "MATTER_REF": {
         # Matter references: uppercase legal prefixes (MAT, REF, CLM, FILE, CAS, CASE, ACT, EMP) or uppercase law firm initials with year/number (e.g. KB/2026/0912)
         # HMCTS claim numbers (KB-2026-000123, CL-2025-000045) are publicly searchable and identify the matter.
@@ -150,43 +158,46 @@ PATTERNS = {
         ),
         "label": "Date of Birth",
     },
-    # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment)
+    # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment, physical & mental health)
     "HEALTH_DATA": {
         "regex": re.compile(
-            r"(?i:\b(?:diagnosis|medical\s+condition|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|mental\s+health|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
-            r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|treated\s+for|prescribed|hospitalised\s+(?:for|with)|medical\s+history\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
+            r"(?i:\b(?:diagnosis|medical\s+(?:condition|examination|report|record|history)|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|injur(?:y|ies)|heart\s+rate|blood\s+pressure|bmi|physical\s+(?:limitation|condition)|mental\s+(?:health(?:\s+assessment)?|state)|psychological\s+(?:report|assessment)|psychiatric\s+(?:report|assessment)|personality\s+assessment|cognitive\s+assessment|emotional\s+distress|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
+            r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|treated\s+for|undergoing\s+treatment\s+for|prescribed|hospitalised\s+(?:for|with)|medical\s+history\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
         ),
         "label": "Health Data",
     },
     # UK GDPR Article 9: Genetic & biometric data used for identification
     "BIOMETRIC_GENETIC": {
         "regex": re.compile(
-            r"(?i:\b(?:dna\s+(?:profile|sample|sequence|match|test)|genetic\s+(?:data|marker|test|profile|condition)|fingerprint(?:\s+(?:id|template|scan|data))?|face\s+scan|facial\s+recognition(?:\s+(?:id|template))?|retinal\s+scan|iris\s+scan|voiceprint|biometric\s+(?:data|id|template|identifier))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"(?i:\b(?:dna\s+(?:profile|sample|sequence|match|test)|genetic\s+(?:data|marker|test|profile|condition)|fingerprint(?:\s+(?:id|template|scan|data))?|face\s+scan|facial\s+recognition(?:\s+(?:id|template))?|retinal\s+scan|iris\s+scan|voiceprint|biometric\s+(?:data|id|template|identifier))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
             r"|\b(?:DNA\s+profile|fingerprint\s+template|biometric\s+ID)\s+[A-Z0-9-]{4,24}\b"
         ),
         "label": "Biometric/Genetic Data",
     },
-    # UK GDPR Article 9: Race/ethnicity, political opinions, religion/beliefs, trade union, sexual orientation
+    # UK GDPR Article 9: Race/ethnicity, political opinions, religion/philosophical beliefs, trade union, sexual orientation
     "SPECIAL_CATEGORY": {
         "regex": re.compile(
-            r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|philosophical\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
             r"|(?i:\bmember\s+of\s+(?:the\s+)?)([A-Z][A-Za-z\s&-]{2,40}?\s+(?:Union|Party))\b"
             r"|\b(?:UNISON|UNITE|GMB|RMT|NASUWT|NEU|BMA|TUC)\s+(?:member|rep(?:resentative)?|steward)\b"
         ),
         "label": "Special Category Data",
     },
-    # UK GDPR Article 10 & DPA 2018 s.11(2): Criminal convictions, offences, alleged offences, sentencing
+    # UK GDPR Article 10 & DPA 2018 s.11(2): Criminal convictions, offences, alleged offences, investigations, sentencing
     "CRIMINAL_DATA": {
         "regex": re.compile(
-            r"(?i:\b(?:criminal\s+(?:record|conviction|offence|charge|history)|conviction|alleged\s+offence|offence|sentenc(?:e|ing)|bail\s+conditions?)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{1,98}\S)"
-            r"|(?i:\b(?:convicted\s+of|charged\s+with|arrested\s+for|pleaded\s+guilty\s+to|sentenced\s+to)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([^\n.;]{2,78}\S)"
+            r"(?i:\b(?:criminal\s+(?:record|conviction|offence|charge|history|investigation|proceedings|activity)|conviction|alleged\s+offence|suspected\s+(?:offence|criminal\s+activity)|offence|sentenc(?:e|ing)|bail\s+conditions?)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{1,98}[^\s.;])"
+            r"|(?i:\b(?:convicted\s+of|charged\s+with|arrested\s+for|pleaded\s+guilty\s+to|sentenced\s+to|suspected\s+of|under\s+investigation\s+for|prosecuted\s+for|acquitted\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([^\n.;]{2,78}[^\s.;])"
         ),
         "label": "Criminal Offence Data",
     },
-    # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, qualifications, job title, hobbies
+    # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, professional, educational, family, allegations
     "PERSONAL_ATTRIBUTE": {
         "regex": re.compile(
-            r"(?i:\b(?:salary|remuneration|annual\s+pay|wage|income|job\s+title|occupation|qualifications?|hobbies|interests|height|weight|eye\s+colour|hair\s+colour|marital\s+status|next\s+of\s+kin)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}\S)"
+            r"(?i:\b(?:salary|remuneration|annual\s+pay|wage|income|pension|tax\s+code|benefits?|welfare|debts?|loans?|mortgage|credit\s+(?:score|history)|financial\s+(?:interest|status)|"
+            r"job\s+title|occupation|employer|workplace|department|employment\s+(?:date|history|status)|start\s+date|dismissal(?:\s+date)?|promotion|grievance|disciplinary\s+(?:record|action|outcome)|work\s+history|"
+            r"education|university|college|degree|graduation\s+date|qualifications?|hobbies|interests|height|weight|eye\s+colour|hair\s+colour|"
+            r"marital\s+status|family\s+(?:status|relationship)|spouse|wife|husband|partner|children|dependants?|next\s+of\s+kin|cultural\s+background|nationality|citizenship|age|allegation|complaint)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
         ),
         "label": "Personal Attribute",
     },
@@ -197,7 +208,7 @@ PLACEHOLDER_PREFIX = {
     "PERSON": "PERSON", "ORGANISATION": "ORG", "NI_NUMBER": "NI NUMBER", "SORT_CODE": "SORT CODE",
     "ACCOUNT_NUMBER": "ACCOUNT", "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
     "LOCATION_COORDS": "LOCATION", "ONLINE_ID": "ONLINE ID",
-    "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE",
+    "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE", "VEHICLE_REG": "VEHICLE",
     "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "REFERENCE": "REF",
     "HEALTH_DATA": "HEALTH", "BIOMETRIC_GENETIC": "BIOMETRIC", "SPECIAL_CATEGORY": "SPECIAL CATEGORY",
     "CRIMINAL_DATA": "CRIMINAL", "PERSONAL_ATTRIBUTE": "ATTRIBUTE",
@@ -248,7 +259,8 @@ PUBLIC_LEGAL_REFERENCE_REGEX = re.compile(
     r"|\b(?:ECLI:)?[A-Z]{2}:[A-Z]{1,5}:\d{4}:\d+\b"                                   # ECLI:EU:C:2018:551, EU:C:2018:335
     rf"|\b(?:Case\s+)?[CTF]{_DASH}\d{{1,4}}/\d{{2}}(?:\s*P)?\b"                         # C-25/17, C‑426/16, T-1/99
     r"|\[\d{4}\]\s+(?:UKSC|UKPC|UKHL|EWCA\s+(?:Civ|Crim)|EWHC|EWFC|EWCOP|UKUT|UKFTT|UKEAT|EAT|CSIH|CSOH|NICA|NIQB)\s+\d+(?:\s*\([A-Za-z]+\))?"
-    r"|\[\d{4}\]\s+\d{0,2}\s*(?:AC|QB|KB|Ch|Fam|WLR|All\s+ER|ICR|IRLR|BCLC|Cr\s+App\s+R)\s+\d+"
+    r"|\[\d{4}\]\s+\d{0,2}\s*(?:AC|QB|KB|Ch|Fam|WLR|All\s+ER|ICR|IRLR|BCLC|Cr\s+App\s+R|Bus\s+LR|Lloyd['’]s\s+Rep)\s+\d+"
+    r"|\bLloyd['’]s\s+Rep\s+\d+"
     r"|\bOJ\s+\d{4}\s+[LC]\s+\d+"
     r"|\b(?:[A-Z][a-z]+\s+){1,6}(?:Act|Order|Rules|Regulations)\s+\d{4}\b"
     r"|\bArticles?\s+\d+[a-z]?(?:\(\d+\))?(?:\([a-z]\))?"
