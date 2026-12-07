@@ -44,7 +44,7 @@ class GuardEngine:
 
     @staticmethod
     def _unmask(text: str) -> str:
-        return PLACEHOLDER_REGEX.sub(" ", text or "")
+        return PLACEHOLDER_REGEX.sub(" ; ", text or "")
 
     @staticmethod
     def _without_deceased(text: str) -> str:

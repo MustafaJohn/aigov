@@ -4,6 +4,51 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-07] - Personal Data Identification Specification & UK GDPR Detector/Guard Tuning
+- **Decision:** Saved the authoritative UK GDPR / DPA 2018 Personal Data Identification specification to `PERSONAL_DATA_SPECIFICATION.md`, tuned `PATTERNS` in `backend/app/detector/patterns.py` to close gaps against it (with zero hardcoded names), and fixed a redaction/guard boundary bug in `GuardEngine._unmask`.
+- **Reason:** Aligns detection strictly with UK GDPR Art 4(1)/4(5)/9/10 and ICO guidance (including vehicle registrations, physiological/mental health assessments, philosophical beliefs, criminal investigations/suspicion, and indirect/employment/financial/family attributes), while preventing masked `Label: [PLACEHOLDER]` sentences from bridging across adjacent labels during outbound guard scanning.
+- **Key Changes:**
+  - `PERSONAL_DATA_SPECIFICATION.md` (new) & `PROJECT_CONTEXT_AND_RULES.md`: Recorded the full personal data specification (direct/indirect identifiers, physical/physiological, mental/psychological, economic/financial, cultural/social, professional/employment, opinions/allegations, Art 9, Art 10, exclusions, contextual identification) and linked it as a mandatory rule.
+  - `backend/app/detector/patterns.py`:
+    - Added `VEHICLE_REG` (`[VEHICLE n]`) for labelled and UK DVLA vehicle registration numbers.
+    - Expanded `HEALTH_DATA` (physiological measurements, injuries, mental/psychological/cognitive assessments, emotional distress), `SPECIAL_CATEGORY` (`philosophical beliefs`), `CRIMINAL_DATA` (investigations, proceedings, suspected activity, acquitted/prosecuted), and `PERSONAL_ATTRIBUTE` (pension, tax code, benefits, debt/loans/mortgage, employer/department/dismissal/grievance/disciplinary, education/degree, family/spouse/dependants, nationality/age, allegations/complaints).
+    - Fixed trailing punctuation capture (`[^\s.;]`) on labelled GDPR patterns so sentence-ending `.` and `;` are never swallowed into entity values.
+  - `backend/app/guard/checker.py`: Updated `GuardEngine._unmask` to replace placeholders with `" ; "` instead of `" "`, preventing `Label: [PLACEHOLDER]` from matching across into the next `Label:` on the outbound scan.
+  - `tests/test_gdpr_personal_data.py`: Added `spec_vehicle_physiological_mental_indirect_and_criminal_investigation` and standalone `__main__` runner.
+- **Verification:**
+  - `tests/test_gdpr_personal_data.py`: 9/9 tests passing.
+  - `tests/eval.py`: 105/105 recall (100.0%), 99.1% overall precision, fail-safe gate passed.
+  - `tests/test_reviewer_fixes.py`: 42/42 tests passing.
+  - `tests/test_detection_regressions.py`: 30/30 cases passing.
+
+---
+
+## [2026-11-30] - Config-Driven Dual-Mode AI Dispatch, Audit Logging, BYOK-Free UI & Algorithmic NER Filtering
+- **Decision:** Replaced client-supplied BYOK credentials (`provider`, `api_key`, `model`) with a config-driven, fail-closed AI dispatcher supporting `demo`, `standard`, and `private` tiers, added metadata-only audit logging per dispatch, and tightened algorithmic NER false-positive filtering in `DetectionEngine`.
+- **Reason:** Eliminates browser-side API key handling, enforces host allowlist/blocklist boundaries for private GPU endpoints, records verifiable compliance metadata without storing client text or secrets, and stops spaCy/ALL-CAPS headings from flagging lowercase words, stopwords, or function-word spans as entities.
+- **Key Changes:**
+  - `backend/app/llm/llm_dispatch.py` (new): Fail-closed OpenAI-compatible dispatcher (`Dispatcher`, `Backend`, `BackendConfig`, `DispatchResult`, `DispatchError`) with separate connect/read timeouts, transient retry handling (`429`, `502`, `503`), and `disallowed_private_hosts` validation.
+  - `backend/app/llm/audit.py` (new): Metadata-only `record_audit_event` writer (`AuditRecord` JSON logging, optional `AUDIT_LOG_PATH` append) that never stores document text, prompts, filenames, entity values, or API keys.
+  - `backend/backends.example.json` & `backend/.env.example` (new): Environment-driven configuration templates for `standard` and `private` tiers.
+  - `backend/app/models.py` & `backend/app/main.py`: Replaced BYOK fields on `SummarizeRequest` with `tier: Literal["demo", "standard", "private"]`, added `GET /api/llm/options` (`AIOptionsResponse` / `AIOptionInfo`), and wired `record_audit_event` into `/api/llm/summarize` for `success`, `dispatch_blocked`, and `dispatch_error` outcomes.
+  - `backend/app/llm/client.py`: Routed live AI summarization through `llm_dispatch` while preserving offline `demo` mode.
+  - `backend/app/detector/engine.py`: Rejected `CAPS_HEADING_REGEX` matches containing spaCy stopwords, skipped all-lowercase NER spans and spans composed solely of stopwords or function POS tags (`DET`, `ADP`, `CCONJ`, `SCONJ`, `PRON`, `AUX`, `PART`, `PUNCT`), and guarded against empty `words` in `ORGANISATION` filtering.
+  - `frontend/app/page.tsx`, `frontend/components/AILegalStudio.tsx`, `frontend/components/AICopilotDrawer.tsx`, `frontend/lib/types.ts`: Removed BYOK key/provider inputs and wired tier selection from `/api/llm/options`.
+  - `tests/test_llm_dispatch.py`, `tests/test_live_backends.py` (new), `tests/test_summarize_endpoint.py`: Added unit and endpoint coverage for config validation, fail-closed dispatch, tier options, and audit records.
+
+---
+
+## [2026-11-29] - GDPR Art 4(1)/9/10 Personal Data Detection, Deceased Exclusion & CV Noise Filters
+- **Decision:** Expanded detection and placeholder coverage to UK GDPR Article 4(1), Article 9 (special category), and Article 10 (criminal offence) data categories, excluded explicitly deceased individuals from PII masking/blocking per UK GDPR Art 4(1) / DPA 2018 s.3(2), and added CV noise filters.
+- **Reason:** Ensures sensitive categories (health, biometric/genetic, race/religion/union/political/sexual orientation, criminal convictions, location coordinates, online identifiers, and personal attributes) are masked before AI dispatch, while preventing deceased individuals' names from triggering false blocks (keeping living relatives and executors protected).
+- **Key Changes:**
+  - `backend/app/detector/patterns.py`: Added `LOCATION_COORDS`, `ONLINE_ID`, `HEALTH_DATA`, `BIOMETRIC_GENETIC`, `SPECIAL_CATEGORY`, `CRIMINAL_DATA`, and `PERSONAL_ATTRIBUTE` to `PATTERNS` and `PLACEHOLDER_PREFIX`. Replaced `LATE_PERSON_REGEX` with `DECEASED_PERSON_REGEX`.
+  - `backend/app/detector/engine.py`: Added `_deceased_info` and `_drop_deceased` to exclude explicitly deceased individuals while preserving structured identifiers, organisations with corporate indicators, and living individuals.
+  - `backend/app/guard/checker.py`: Added `_without_deceased` so deceased names are blanked out before checking `PERSON` surface forms in outbound/inbound scans, and stripped/ignored empty regex captures.
+  - `tests/test_gdpr_personal_data.py` (new) & `tests/detection_cases.py`: Added verification cases for GDPR Art 4(1)/9/10 categories, deceased exclusion, and CV noise filtering.
+
+---
+
 ## [2026-11-20] - Week 3/4: Punch List Hardening, Non-Western Name Resolution, Universal Phone Detection & Intake Redesign (Engineer A)
 - **Decision:** Resolved all 15 punch-list vulnerability and precision gaps (P0 leak risks and P1 recall/precision gaps), enhanced personal identifier patterns (universal UK/international mobile and telephone detection, ordinals/ISO in DOB, 10-digit NHS numbers, card Luhn check), resolved non-Western name recognition and bare first-name cluster linking, eliminated redundant prompt-NER blocks in `main.py`, redesigned the frontend intake notice, and added a dual-mode redaction viewer.
 - **Reason:** Closes core security and usability blockers:
