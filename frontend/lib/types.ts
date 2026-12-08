@@ -62,6 +62,7 @@ export interface DetectedEntity {
   canonical_id?: string | null;
   surface_forms?: string[];
   tier?: 'confident' | 'uncertain' | 'manual';
+  annotation?: string;
 }
 
 export interface DetectionResult {
@@ -91,6 +92,7 @@ export type AITier = 'demo' | 'standard' | 'private';
 
 export interface AIOptionInfo {
   tier: AITier;
+  backend_name: string;
   enabled: boolean;
   label: string;
   privacy_label: string;

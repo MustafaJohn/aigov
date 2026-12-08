@@ -55,6 +55,7 @@ export default function Home() {
   // Fail-safe gate state. AI dispatch is only possible when gatePassed is true.
   const [gateAcknowledged, setGateAcknowledged] = useState<boolean>(false);
   const [unresolvedUncertain, setUnresolvedUncertain] = useState<number>(0);
+  const [resolvedUncertainKeys, setResolvedUncertainKeys] = useState<Set<string>>(new Set());
 
   const gateStatus = docIR?.report.status;
   const gateBlocked = !docIR || gateStatus === 'BLOCKED';
@@ -138,6 +139,7 @@ export default function Home() {
       setEntities(data.detection.entities || []);
       setGateAcknowledged(false);
       setUnresolvedUncertain(0);
+      setResolvedUncertainKeys(new Set());
       setActiveView('review');
     } catch (err: any) {
       setErrorMessage(`Failed to intake document: ${err.message}. Ensure backend is running on ${BACKEND_URL}.`);
@@ -167,7 +169,7 @@ export default function Home() {
   };
 
   // Manual Highlighting (Text selection or custom term input)
-  const handleAddManualEntity = (term: string, targetBlockId?: string, entityType: string = 'PERSON') => {
+  const handleAddManualEntity = (term: string, targetBlockId?: string, entityType: string = 'PERSON', annotation?: string) => {
     if (!docIR || !term.trim()) return;
 
     const cleanTerm = term.trim();
@@ -204,6 +206,7 @@ export default function Home() {
             is_manual: true,
             tier: 'manual',
             surface_forms: [matchedSubstring],
+            ...(annotation?.trim() ? { annotation: annotation.trim() } : {}),
           });
         }
 
@@ -219,44 +222,51 @@ export default function Home() {
   // AI Prompt Execution
   const handleExecutePrompt = async (
     tier: 'demo' | 'standard' | 'private',
-    prompt: string
+    prompt: string,
+    backendName?: string
   ): Promise<{ summary: string; inbound_warnings: string[]; display_location?: string }> => {
     if (!docIR) throw new Error('No document loaded.');
     if (!gatePassed) throw new Error(gateReason || 'Complete the review before using AI.');
-    setCurrentProvider(tier);
+    setCurrentProvider(backendName || tier);
+    setIsLoading(true);
 
-    const compiledProtectedText = compileProtectedDocument(
-      docIR.blocks,
-      entities,
-      includeHidden
-    );
+    try {
+      const compiledProtectedText = compileProtectedDocument(
+        docIR.blocks,
+        entities,
+        includeHidden
+      );
 
-    const res = await fetch(`${BACKEND_URL}/api/llm/summarize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        tier,
-        protected_text: compiledProtectedText,
-        instructions: prompt,
-        active_entities: entities.filter((e) => e.is_active),
-      }),
-    });
+      const res = await fetch(`${BACKEND_URL}/api/llm/summarize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tier,
+          backend_name: backendName,
+          protected_text: compiledProtectedText,
+          instructions: prompt,
+          active_entities: entities.filter((e) => e.is_active),
+        }),
+      });
 
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || `AI Inference error (${res.status})`);
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.detail || `AI Inference error (${res.status})`);
+      }
+
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.error || 'AI execution failed');
+      }
+
+      return {
+        summary: data.summary,
+        inbound_warnings: data.inbound_warnings || [],
+        display_location: data.display_location,
+      };
+    } finally {
+      setIsLoading(false);
     }
-
-    const data = await res.json();
-    if (!data.success) {
-      throw new Error(data.error || 'AI execution failed');
-    }
-
-    return {
-      summary: data.summary,
-      inbound_warnings: data.inbound_warnings || [],
-      display_location: data.display_location,
-    };
   };
 
   // Notes Handlers
@@ -420,6 +430,10 @@ export default function Home() {
                     onProceedToRedacted={() => selectView('redacted_only')}
                     onProceedToAI={() => selectView('ai')}
                     onUnresolvedUncertainChange={setUnresolvedUncertain}
+                    resolvedUncertainKeys={resolvedUncertainKeys}
+                    onResolveUncertainKey={(key) =>
+                      setResolvedUncertainKeys((prev) => new Set([...prev, key]))
+                    }
                     onSaveDocument={handleSaveDocument}
                     onAddQuickNote={handleQuickAddNote}
                   />

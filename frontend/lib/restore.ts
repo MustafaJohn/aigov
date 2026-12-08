@@ -70,6 +70,12 @@ export function generateTypedPlaceholder(
   else if (prefix === 'IHS REFERENCE' || prefix === 'IHS REF') prefix = 'IHS';
   else if (prefix === 'CREDIT CARD' || prefix === 'CARD') prefix = 'CARD';
   else if (prefix === 'REFERENCE' || prefix === 'REF') prefix = 'REF';
+  else if (prefix === 'HEALTH DATA') prefix = 'HEALTH';
+  else if (prefix === 'OPINION ALLEGATION') prefix = 'OPINION';
+  else if (prefix === 'PERSONAL ATTRIBUTE') prefix = 'ATTRIBUTE';
+  else if (prefix === 'SPECIAL CATEGORY') prefix = 'SPECIAL CATEGORY';
+  else if (prefix === 'CRIMINAL DATA') prefix = 'CRIMINAL';
+  else if (prefix === 'BIOMETRIC GENETIC') prefix = 'BIOMETRIC';
 
   const sameTypeCount = existingEntities.filter((e) => {
     const ph = e.placeholder || '';

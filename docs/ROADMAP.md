@@ -12,17 +12,21 @@ This document tracks the remaining MVP deliverables and post-MVP enhancements ga
 - **Labels:** `mvp`, `documentation`
 - **Summary:** Consolidate all implemented capabilities, AI dispatch tiers, UK GDPR detection categories, safety guardrails, and supported file formats into a single authoritative feature specification sheet.
 
-### 2. API Keys Linking & Live Backend Wiring
+### 2. API Keys Linking & Public Providers (OpenAI + Gemini) — Priority 1
 - **Labels:** `mvp`, `backend`, `ai`
-- **Summary:** Wire and verify environment/deployment API key configuration (`STANDARD_LLM_API_KEY`, `PRIVATE_LLM_API_KEY`) for live endpoints, and enforce `ALLOW_CLIENT_TIER_SELECTION` server-side in `POST /api/llm/summarize`.
+- **Summary:** Support both OpenAI and Gemini API keys in `llm_dispatch.py` (via OpenAI-compatible endpoints) so public providers are ready for immediate use, with `ALLOW_CLIENT_TIER_SELECTION` enforced server-side in `POST /api/llm/summarize`.
 
 ### 3. Self-Prompts & Everyday Legal Task Presets
 - **Labels:** `mvp`, `ai`, `frontend`
 - **Summary:** Finalise built-in legal self-prompt presets (document summaries, key information extraction, date/deadline identification, drafting assistance) and custom prompt workflows across `AILegalStudio.tsx` and `AICopilotDrawer.tsx`.
 
-### 4. Cloud Private Model (DeepSeek on AWS/Azure/GCP)
+### 4. Cloud DeepSeek on AWS/Azure/GCP — Priority 2
 - **Labels:** `mvp`, `ai`, `infra`
-- **Summary:** Configure the `private` tier in `backend/backends.example.json` and deployment config so the DeepSeek cloud option is visible in the UI (disabled / `"Unavailable"` until provisioned), while setting up the AWS/Azure/GCP GPU endpoint in parallel.
+- **Summary:** Expose DeepSeek on AWS/Azure/GCP as a visible (disabled / `"Unavailable"` until provisioned) option in `/api/llm/options` and the frontend UI, while setting up and validating the cloud GPU endpoint in parallel.
+
+### 4b. Private DeepSeek on Private GPUs — Priority 3 (Future / Frontend-Ready)
+- **Labels:** `enhancement`, `ai`, `infra`, `frontend`
+- **Summary:** Ensure all frontend types, `/api/llm/options` handling, and `/api/llm/summarize` request/response contracts are ready for a dedicated private-GPU DeepSeek tier so future integration only requires backend provisioning.
 
 ### 5. UI/UX Polish
 - **Labels:** `mvp`, `frontend`, `ux`

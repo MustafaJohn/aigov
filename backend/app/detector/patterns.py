@@ -161,15 +161,17 @@ PATTERNS = {
     # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment, physical & mental health)
     "HEALTH_DATA": {
         "regex": re.compile(
-            r"(?i:\b(?:diagnosis|medical\s+(?:condition|examination|report|record|history)|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|injur(?:y|ies)|heart\s+rate|blood\s+pressure|bmi|physical\s+(?:limitation|condition)|mental\s+(?:health(?:\s+assessment)?|state)|psychological\s+(?:report|assessment)|psychiatric\s+(?:report|assessment)|personality\s+assessment|cognitive\s+assessment|emotional\s+distress|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
+            r"(?i:\b(?:diagnosis|medical\s+(?:condition|examination|report|record|history)|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|injur(?:y|ies)|heart\s+rate|blood\s+pressure|bmi|physical\s+(?:limitation|condition)|mental\s+(?:health(?:\s+assessment)?|state)|psychological\s+(?:report|assessment)|psychiatric\s+(?:report|assessment)|personality\s+assessment|cognitive\s+assessment|emotional\s+distress|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
             r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|treated\s+for|undergoing\s+treatment\s+for|prescribed|hospitalised\s+(?:for|with)|medical\s+history\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
+            r"|(?i:\b(?:signed\s+off(?:\s+work)?|off\s+(?:work\s+)?sick|absent\s+from\s+work|sick\s+leave|medical\s+leave|fit\s+note|gp\s+(?:note|letter|report|referral)|occupational\s+health\s+(?:referral|assessment|report)|reasonable\s+adjustments?)[ \t]+(?:due\s+to|for|with|citing|stating|regarding|relating\s+to)[ \t]+)([A-Za-z0-9][A-Za-z0-9\s,'-]{2,60}[^\s.,;])(?=[.,;\n]|$|\s+(?:and|which|since|from|in\s+\d{4}))"
+            r"|(?i:\b(?:work-related\s+stress|clinical\s+depression|post-traumatic\s+stress(?:\s+disorder)?|ptsd|generalised\s+anxiety(?:\s+disorder)?|panic\s+attacks?|suicidal\s+(?:thoughts?|ideation)|self-harm|chronic\s+(?:pain|fatigue|illness)|mental\s+impairment|physical\s+impairment|occupational\s+therapy|cognitive\s+behavioural\s+therapy|counselling\s+sessions?)\b)"
         ),
         "label": "Health Data",
     },
     # UK GDPR Article 9: Genetic & biometric data used for identification
     "BIOMETRIC_GENETIC": {
         "regex": re.compile(
-            r"(?i:\b(?:dna\s+(?:profile|sample|sequence|match|test)|genetic\s+(?:data|marker|test|profile|condition)|fingerprint(?:\s+(?:id|template|scan|data))?|face\s+scan|facial\s+recognition(?:\s+(?:id|template))?|retinal\s+scan|iris\s+scan|voiceprint|biometric\s+(?:data|id|template|identifier))[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
+            r"(?i:\b(?:dna\s+(?:profile|sample|sequence|match|test)|genetic\s+(?:data|marker|test|profile|condition)|fingerprint(?:\s+(?:id|template|scan|data))?|face\s+scan|facial\s+recognition(?:\s+(?:id|template))?|retinal\s+scan|iris\s+scan|voiceprint|biometric\s+(?:data|id|template|identifier))[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
             r"|\b(?:DNA\s+profile|fingerprint\s+template|biometric\s+ID)\s+[A-Z0-9-]{4,24}\b"
         ),
         "label": "Biometric/Genetic Data",
@@ -177,7 +179,7 @@ PATTERNS = {
     # UK GDPR Article 9: Race/ethnicity, political opinions, religion/philosophical beliefs, trade union, sexual orientation
     "SPECIAL_CATEGORY": {
         "regex": re.compile(
-            r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|philosophical\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
+            r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|philosophical\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
             r"|(?i:\bmember\s+of\s+(?:the\s+)?)([A-Z][A-Za-z\s&-]{2,40}?\s+(?:Union|Party))\b"
             r"|\b(?:UNISON|UNITE|GMB|RMT|NASUWT|NEU|BMA|TUC)\s+(?:member|rep(?:resentative)?|steward)\b"
         ),
@@ -186,18 +188,28 @@ PATTERNS = {
     # UK GDPR Article 10 & DPA 2018 s.11(2): Criminal convictions, offences, alleged offences, investigations, sentencing
     "CRIMINAL_DATA": {
         "regex": re.compile(
-            r"(?i:\b(?:criminal\s+(?:record|conviction|offence|charge|history|investigation|proceedings|activity)|conviction|alleged\s+offence|suspected\s+(?:offence|criminal\s+activity)|offence|sentenc(?:e|ing)|bail\s+conditions?)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{1,98}[^\s.;])"
+            r"(?i:\b(?:criminal\s+(?:record|conviction|offence|charge|history|investigation|proceedings|activity)|conviction|alleged\s+offence|suspected\s+(?:offence|criminal\s+activity)|offence|sentenc(?:e|ing)|bail\s+conditions?)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,98}[^\s.;])?)"
             r"|(?i:\b(?:convicted\s+of|charged\s+with|arrested\s+for|pleaded\s+guilty\s+to|sentenced\s+to|suspected\s+of|under\s+investigation\s+for|prosecuted\s+for|acquitted\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([^\n.;]{2,78}[^\s.;])"
         ),
         "label": "Criminal Offence Data",
     },
-    # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, professional, educational, family, allegations
+    # UK GDPR Article 4(1) Opinions, behavioural observations & allegations in grievances/investigations
+    "OPINION_ALLEGATION": {
+        "regex": re.compile(
+            r"(?i:\b(?:described|referred\s+to|characterised|characterized|labelled|labeled|perceived|regarded|viewed|noted|reported|assessed)\s+(?:him|her|them|the\s+(?:claimant|employee|grievant|complainant|worker|staff\s+member))\s+(?:as|to\s+be)\s+)([^\n.;]{3,78}[^\s.;])"
+            r"|(?i:\b(?:alleged\s+that\s+(?:he|she|they)\s+(?:was|were|had)|accused\s+(?:him|her|them)\s+of|complaints?\s+(?:that|about)\s+(?:him|her|them)\s+(?:being|was|were|having)?)[ \t]+)([^\n.;]{3,78}[^\s.;])"
+        ),
+        "label": "Opinion/Allegation",
+    },
+    # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, professional, educational, family, indirect identifiers
     "PERSONAL_ATTRIBUTE": {
         "regex": re.compile(
             r"(?i:\b(?:salary|remuneration|annual\s+pay|wage|income|pension|tax\s+code|benefits?|welfare|debts?|loans?|mortgage|credit\s+(?:score|history)|financial\s+(?:interest|status)|"
             r"job\s+title|occupation|employer|workplace|department|employment\s+(?:date|history|status)|start\s+date|dismissal(?:\s+date)?|promotion|grievance|disciplinary\s+(?:record|action|outcome)|work\s+history|"
             r"education|university|college|degree|graduation\s+date|qualifications?|hobbies|interests|height|weight|eye\s+colour|hair\s+colour|"
-            r"marital\s+status|family\s+(?:status|relationship)|spouse|wife|husband|partner|children|dependants?|next\s+of\s+kin|cultural\s+background|nationality|citizenship|age|allegation|complaint)[ \t]*[:\-–][ \t]*)(\S[^\n.;]{0,78}[^\s.;])"
+            r"marital\s+status|family\s+(?:status|relationship)|spouse|wife|husband|partner|children|dependants?|next\s+of\s+kin|cultural\s+background|nationality|citizenship|age|allegation|complaint)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
+            r"|(?i:\b(the\s+only\s+(?:female|male|woman|man|junior|senior|disabled|pregnant|black|asian|ethnic\s+minority)?[ \t]*[a-z][a-z\s-]{2,40}?\s+(?:in|at)\s+(?:the\s+)?[A-Z][A-Za-z\s&-]{2,40}))(?=[.,;\n]|$|\s+(?:who|and|which))"
+            r"|(?i:\b((?:his|her|their)\s+(?:line\s+manager|supervisor|gp|therapist|union\s+rep(?:resentative)?))\b)"
         ),
         "label": "Personal Attribute",
     },
@@ -211,7 +223,7 @@ PLACEHOLDER_PREFIX = {
     "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE", "VEHICLE_REG": "VEHICLE",
     "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "REFERENCE": "REF",
     "HEALTH_DATA": "HEALTH", "BIOMETRIC_GENETIC": "BIOMETRIC", "SPECIAL_CATEGORY": "SPECIAL CATEGORY",
-    "CRIMINAL_DATA": "CRIMINAL", "PERSONAL_ATTRIBUTE": "ATTRIBUTE",
+    "CRIMINAL_DATA": "CRIMINAL", "OPINION_ALLEGATION": "OPINION", "PERSONAL_ATTRIBUTE": "ATTRIBUTE", "CUSTOM": "CUSTOM",
 }
 # Only placeholders this system issues are treated as already masked; "[JOHN SMITH]" is not a placeholder.
 PLACEHOLDER_REGEX = re.compile(r"\[(?:" + "|".join(sorted(set(PLACEHOLDER_PREFIX.values()), key=len, reverse=True)) + r") \d+\]")

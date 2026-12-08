@@ -40,6 +40,7 @@ class BackendConfig:
     privacy_label: str
     display_location: str
     enabled: bool
+    label: str = ""
 
 
 @dataclass
@@ -178,12 +179,15 @@ class Dispatcher:
         raw = json.loads(resolved.read_text(encoding="utf-8"))
         disallowed_hosts = {h.strip().lower() for h in raw.get("disallowed_private_hosts", []) if h.strip()}
 
-        self._backends: Dict[str, Backend] = {}
+        self._backends: List[Backend] = []
+        self._by_name: Dict[str, Backend] = {}
         for entry in raw.get("backends", []):
             cfg = self._build_and_validate(entry, disallowed_hosts)
-            if cfg.tier in self._backends:
-                raise RuntimeError(f"Duplicate backend configured for tier '{cfg.tier}'.")
-            self._backends[cfg.tier] = Backend(cfg)
+            if cfg.name in self._by_name:
+                raise RuntimeError(f"Duplicate backend configured with name '{cfg.name}'.")
+            backend = Backend(cfg)
+            self._backends.append(backend)
+            self._by_name[cfg.name] = backend
 
     @staticmethod
     def _resolve_config_path(config_path: Optional[Path]) -> Path:
@@ -247,6 +251,7 @@ class Dispatcher:
                     f"Security violation: private backend host '{host}' is not in {allowed_env}."
                 )
 
+        default_label = "Private Cloud Model" if tier == "private" else "Cloud AI"
         return BackendConfig(
             name=name,
             tier=tier,
@@ -260,20 +265,27 @@ class Dispatcher:
             privacy_label=entry.get("privacy_label", tier),
             display_location=entry.get("display_location", tier),
             enabled=enabled,
+            label=entry.get("label", default_label),
         )
 
-    def for_tier(self, tier: str) -> Backend:
-        """Return the single backend for `tier`, failing closed if missing or unconfigured."""
-        backend = self._backends.get(tier)
-        if backend is None or not backend.cfg.enabled:
-            raise DispatchError(f"The {tier} AI service is not configured or unavailable.")
-        return backend
+    def for_tier(self, tier: str, backend_name: Optional[str] = None) -> Backend:
+        """Return the matching enabled backend for `tier` (and optional `backend_name`), failing closed."""
+        if backend_name:
+            backend = self._by_name.get(backend_name)
+            if backend is None or backend.cfg.tier != tier or not backend.cfg.enabled:
+                raise DispatchError(f"The requested AI service '{backend_name}' is not configured or unavailable.")
+            return backend
+        for backend in self._backends:
+            if backend.cfg.tier == tier and backend.cfg.enabled:
+                return backend
+        raise DispatchError(f"The {tier} AI service is not configured or unavailable.")
 
     def options(self) -> AIOptionsResponse:
         allow_client = os.getenv("ALLOW_CLIENT_TIER_SELECTION", "true").strip().lower() == "true"
         opts: List[AIOptionInfo] = [
             AIOptionInfo(
                 tier="demo",
+                backend_name="demo-local",
                 enabled=True,
                 label="Instant Demo",
                 privacy_label="Offline simulated legal briefing (no external AI call)",
@@ -281,19 +293,18 @@ class Dispatcher:
                 display_location="Offline Demo",
             )
         ]
-        for tier_key, label in (("private", "Private Cloud Model"), ("standard", "Cloud AI")):
-            b = self._backends.get(tier_key)
-            if b is not None:
-                opts.append(
-                    AIOptionInfo(
-                        tier=tier_key,
-                        enabled=b.cfg.enabled,
-                        label=label,
-                        privacy_label=b.cfg.privacy_label,
-                        region=b.cfg.region,
-                        display_location=b.cfg.display_location,
-                    )
+        for b in self._backends:
+            opts.append(
+                AIOptionInfo(
+                    tier=b.cfg.tier,
+                    backend_name=b.cfg.name,
+                    enabled=b.cfg.enabled,
+                    label=b.cfg.label or ("Private Cloud Model" if b.cfg.tier == "private" else "Cloud AI"),
+                    privacy_label=b.cfg.privacy_label,
+                    region=b.cfg.region,
+                    display_location=b.cfg.display_location,
                 )
+            )
         return AIOptionsResponse(allow_client_tier_selection=allow_client, options=opts)
 
 

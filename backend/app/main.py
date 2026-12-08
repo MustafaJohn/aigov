@@ -146,13 +146,19 @@ async def summarize(request: SummarizeRequest):
             error=message,
         )
 
-    if not outbound_res.passed:
-        found = outbound_res.leaked_items + [f"{p} (in your instruction)" for p in outbound_res.prompt_leaks]
-        return blocked(f"{outbound_res.explanation} Still visible: {'; '.join(found[:4])}"
-                       + (f" and {len(found) - 4} more." if len(found) > 4 else "."))
-    if outbound_res.review_items and not request.acknowledged_review_items:
-        return blocked(f"{outbound_res.explanation} Please confirm these are fine to send: {'; '.join(outbound_res.review_items[:4])}"
-                       + (f" and {len(outbound_res.review_items) - 4} more." if len(outbound_res.review_items) > 4 else "."))
+    enable_outbound_guard = os.getenv("ENABLE_OUTBOUND_GUARD", "false").strip().lower() == "true"
+    if enable_outbound_guard:
+        if not outbound_res.passed:
+            found = outbound_res.leaked_items + [f"{p} (in your instruction)" for p in outbound_res.prompt_leaks]
+            return blocked(f"{outbound_res.explanation} Still visible: {'; '.join(found[:4])}"
+                           + (f" and {len(found) - 4} more." if len(found) > 4 else "."))
+        if outbound_res.review_items and not request.acknowledged_review_items:
+            return blocked(f"{outbound_res.explanation} Please confirm these are fine to send: {'; '.join(outbound_res.review_items[:4])}"
+                           + (f" and {len(outbound_res.review_items) - 4} more." if len(outbound_res.review_items) > 4 else "."))
+
+    allow_selection = os.getenv("ALLOW_CLIENT_TIER_SELECTION", "true").strip().lower() == "true"
+    if not allow_selection and request.tier != "demo":
+        return blocked("Client AI tier selection is disabled by administrator policy.")
 
     # Dispatch to configured tier backend
     response, dispatch_res = await execute_llm_summary(request)

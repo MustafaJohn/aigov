@@ -26,7 +26,7 @@ interface SideBySideReviewProps {
   blocks: Block[];
   entities: DetectedEntity[];
   onToggleEntity: (entityId: string) => void;
-  onAddManualEntity: (text: string, blockId?: string, entityType?: string) => void;
+  onAddManualEntity: (text: string, blockId?: string, entityType?: string, annotation?: string) => void;
   onRemoveEntity: (entityId: string) => void;
   includeHidden: boolean;
   onToggleIncludeHidden: () => void;
@@ -34,6 +34,8 @@ interface SideBySideReviewProps {
   onProceedToRedacted?: () => void;
   /** Lets the page know how many uncertain items still block dispatch (used to lock the AI view). */
   onUnresolvedUncertainChange?: (count: number) => void;
+  resolvedUncertainKeys?: Set<string>;
+  onResolveUncertainKey?: (key: string) => void;
   onSaveDocument?: () => void;
   onAddQuickNote?: (title: string, content: string) => void;
 }
@@ -49,6 +51,8 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   onProceedToAI,
   onProceedToRedacted,
   onUnresolvedUncertainChange,
+  resolvedUncertainKeys: externalResolvedKeys,
+  onResolveUncertainKey,
   onSaveDocument,
   onAddQuickNote,
 }) => {
@@ -56,6 +60,8 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   const [customTerm, setCustomTerm] = useState<string>('');
   const [selectedText, setSelectedText] = useState<string>('');
   const [selectionContext, setSelectionContext] = useState<{ blockId?: string; start?: number; end?: number } | null>(null);
+  const [selectionPos, setSelectionPos] = useState<{ top: number; left: number } | null>(null);
+  const [selectionAnnotation, setSelectionAnnotation] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showQuickNoteModal, setShowQuickNoteModal] = useState<boolean>(false);
   const [quickNoteTitle, setQuickNoteTitle] = useState<string>('');
@@ -80,7 +86,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   // Listen to user text selection inside the original document view
   const handleMouseUp = () => {
     const sel = window.getSelection();
-    if (sel && sel.toString().trim().length > 0) {
+    if (sel && sel.rangeCount > 0 && sel.toString().trim().length > 0) {
       const text = sel.toString().trim();
       setSelectedText(text);
 
@@ -90,9 +96,17 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
       const blockEl = element?.closest('[data-block-id]');
       const blockId = blockEl?.getAttribute('data-block-id') || undefined;
       setSelectionContext({ blockId });
+
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const popoverWidth = 340;
+      const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - popoverWidth - 12));
+      const topPos = rect.bottom + 8 + 140 > window.innerHeight ? Math.max(12, rect.top - 140) : rect.bottom + 8;
+      setSelectionPos({ top: topPos, left: clampedLeft });
     } else {
       setSelectedText('');
       setSelectionContext(null);
+      setSelectionPos(null);
+      setSelectionAnnotation('');
     }
   };
 
@@ -100,9 +114,11 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
 
   const handleManualHighlightClick = (entityType: string = 'PERSON') => {
     if (!selectedText) return;
-    onAddManualEntity(selectedText, selectionContext?.blockId, entityType);
+    onAddManualEntity(selectedText, selectionContext?.blockId, entityType, selectionAnnotation);
     setSelectedText('');
     setSelectionContext(null);
+    setSelectionPos(null);
+    setSelectionAnnotation('');
     window.getSelection()?.removeAllRanges();
   };
 
@@ -119,7 +135,15 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   };
 
   // Deliverable 5: Deduplicate entities by unique canonical value and track uncertain items
-  const [resolvedUncertainKeys, setResolvedUncertainKeys] = useState<Set<string>>(new Set());
+  const [localResolvedKeys, setLocalResolvedKeys] = useState<Set<string>>(new Set());
+  const resolvedUncertainKeys = externalResolvedKeys ?? localResolvedKeys;
+  const markUncertainResolved = (key: string) => {
+    if (onResolveUncertainKey) {
+      onResolveUncertainKey(key);
+    } else {
+      setLocalResolvedKeys((prev) => new Set([...prev, key]));
+    }
+  };
 
   const entityGroups = React.useMemo(() => {
     const map = new Map<string, {
@@ -175,6 +199,9 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         onToggleEntity(id);
       }
     });
+    if (grp.isUncertain) {
+      markUncertainResolved(grp.key);
+    }
   };
 
   const handleConfirmUncertain = (grpKey: string, ids: string[]) => {
@@ -184,7 +211,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         onToggleEntity(id);
       }
     });
-    setResolvedUncertainKeys((prev) => new Set([...prev, grpKey]));
+    markUncertainResolved(grpKey);
   };
 
   const handleDismissUncertain = (grpKey: string, ids: string[]) => {
@@ -194,7 +221,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         onToggleEntity(id);
       }
     });
-    setResolvedUncertainKeys((prev) => new Set([...prev, grpKey]));
+    markUncertainResolved(grpKey);
   };
 
   const filteredGroups = entityGroups.filter((grp) => {
@@ -273,21 +300,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
               Typed Placeholders: [TYPE N]
             </span>
           </div>
-
-          {hiddenBlocksCount > 0 && (
-            <button
-              type="button"
-              onClick={onToggleIncludeHidden}
-              className={`flex items-center space-x-1.5 text-xs px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
-                includeHidden
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-medium'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {includeHidden ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              <span>{includeHidden ? 'Hidden Content Included' : `Exclude Hidden (${hiddenBlocksCount})`}</span>
-            </button>
-          )}
         </div>
 
         {/* Right: Actions */}
@@ -417,59 +429,59 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         </div>
       )}
 
-      {/* Floating / Active Selection Banner for Manual Highlighting */}
-      {selectedText && (
-        <div className="bg-indigo-600 text-white rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-md animate-in fade-in slide-in-from-top-2 duration-150">
-          <div className="flex items-center space-x-2 text-xs truncate max-w-sm">
-            <span className="font-semibold uppercase tracking-wider text-[10px] bg-white/20 px-2 py-0.5 rounded">
-              Selected Text
+      {/* Floating Popover at Text Selection (No scrolling up required) */}
+      {selectedText && selectionPos && (
+        <div
+          style={{ top: `${selectionPos.top}px`, left: `${selectionPos.left}px` }}
+          className="fixed z-50 w-[340px] bg-white border border-indigo-200 rounded-xl p-3 shadow-xl space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-slate-700 truncate">
+              Redact: <span className="font-mono text-indigo-700">&quot;{selectedText}&quot;</span>
             </span>
-            <span className="font-mono bg-indigo-700/80 px-2 py-0.5 rounded truncate">
-              &quot;{selectedText}&quot;
-            </span>
-          </div>
-
-          <div className="flex items-center space-x-1.5 flex-wrap">
-            <span className="text-[11px] text-indigo-100 font-medium mr-1">Redact as:</span>
             <button
-              onClick={() => handleManualHighlightClick('PERSON')}
-              className="flex items-center space-x-1 bg-white text-indigo-700 hover:bg-indigo-50 text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
-            >
-              <User className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Person</span>
-            </button>
-            <button
-              onClick={() => handleManualHighlightClick('ORGANISATION')}
-              className="flex items-center space-x-1 bg-white/95 text-indigo-800 hover:bg-white text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
-            >
-              <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Organisation</span>
-            </button>
-            <button
-              onClick={() => handleManualHighlightClick('ACCOUNT_NUMBER')}
-              className="flex items-center space-x-1 bg-white/95 text-indigo-800 hover:bg-white text-xs font-semibold px-2.5 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
-            >
-              <CreditCard className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Account</span>
-            </button>
-            <button
-              onClick={() => handleManualHighlightClick('CUSTOM')}
-              className="flex items-center space-x-1 bg-white/20 text-white hover:bg-white/30 text-xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
-            >
-              <Shield className="w-3.5 h-3.5 text-white" />
-              <span>Custom</span>
-            </button>
-            <button
+              type="button"
               onClick={() => {
                 setSelectedText('');
                 setSelectionContext(null);
+                setSelectionPos(null);
+                setSelectionAnnotation('');
                 window.getSelection()?.removeAllRanges();
               }}
-              className="text-indigo-200 hover:text-white p-1 text-xs font-bold ml-1 cursor-pointer"
+              className="text-slate-400 hover:text-slate-700 text-xs font-bold px-1 cursor-pointer"
               title="Cancel selection"
             >
               ✕
             </button>
+          </div>
+
+          <input
+            type="text"
+            value={selectionAnnotation}
+            onChange={(e) => setSelectionAnnotation(e.target.value)}
+            placeholder="Optional note (e.g. Line manager remark, Health)..."
+            className="w-full text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 bg-slate-50"
+          />
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { type: 'PERSON', label: 'Person' },
+              { type: 'ORGANISATION', label: 'Org' },
+              { type: 'HEALTH_DATA', label: 'Health' },
+              { type: 'OPINION_ALLEGATION', label: 'Opinion' },
+              { type: 'PERSONAL_ATTRIBUTE', label: 'Indirect PI' },
+              { type: 'ACCOUNT_NUMBER', label: 'Account' },
+              { type: 'CUSTOM', label: 'Custom' },
+            ].map((opt) => (
+              <button
+                key={opt.type}
+                type="button"
+                onClick={() => handleManualHighlightClick(opt.type)}
+                className="text-[11px] font-semibold px-2 py-1 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-600 hover:text-white border border-indigo-200 transition-colors cursor-pointer"
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
       )}

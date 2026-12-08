@@ -29,7 +29,7 @@ ORG_SUFFIXES = (
     "llp", "ltd", "limited", "plc", "llc", "inc", "corp", "corporation", "holdings", "partners",
     "chambers", "solicitors", "law firm", "bank", "school", "academy", "college", "university",
     "hospital", "clinic", "care home", "council", "association", "agency", "trust", "foundation",
-    "centre", "center", "factory", "systems", "logistics", "services", "group",
+    "centre", "center", "factory", "logistics", "services", "group",
 )
 _SUFFIX_ALT = "|".join(re.escape(s).replace(r"\ ", r"\s+") + "s?" for s in ORG_SUFFIXES)
 _ORG_SUFFIX_RE = re.compile(r"\b(?:" + _SUFFIX_ALT + r")\b\.?", re.I)
@@ -45,10 +45,12 @@ def has_org_indicator(text: str) -> bool:
 
 
 def org_stem(text: str) -> str:
-    """'Halden Logistics Ltd' -> 'Halden'. Returns the input if stripping leaves < 3 chars."""
+    """'Halden Logistics Ltd' -> 'Halden'. Returns the input if stripping leaves < 3 chars or a short acronym like 'UAE'."""
     stem = _ORG_TRAILING_SUFFIX_RE.sub("", text.strip()).strip(" ,.&")
     stem = re.sub(r"(?i)^the\s+", "", stem)
-    return stem if len(stem) >= 3 and stem.lower() not in _LEADING_NOISE else text.strip()
+    if len(stem) < 3 or stem.lower() in _LEADING_NOISE or (len(stem) <= 3 and stem.isupper()):
+        return text.strip()
+    return stem
 
 
 def is_all_caps(s: str) -> bool:

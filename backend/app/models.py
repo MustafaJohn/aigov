@@ -80,6 +80,7 @@ class OutboundCheckResponse(BaseModel):
 
 class SummarizeRequest(BaseModel):
     tier: Literal["demo", "standard", "private"] = "demo"
+    backend_name: Optional[str] = None
     protected_text: str
     instructions: Optional[str] = "Provide a concise legal summary of the following document."
     active_entities: List[DetectedEntity] = Field(default_factory=list)
@@ -89,6 +90,7 @@ class SummarizeResponse(BaseModel):
     success: bool
     summary: str
     tier: str = "demo"
+    backend_name: Optional[str] = None
     model: str = ""
     display_location: Optional[str] = None
     outbound_leak_count: int = 0
@@ -97,6 +99,7 @@ class SummarizeResponse(BaseModel):
 
 class AIOptionInfo(BaseModel):
     tier: Literal["demo", "standard", "private"]
+    backend_name: str = ""
     enabled: bool
     label: str
     privacy_label: str

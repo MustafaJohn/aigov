@@ -241,6 +241,7 @@ async def execute_llm_summary(req: SummarizeRequest) -> Tuple[SummarizeResponse,
                 success=True,
                 summary=briefing,
                 tier="demo",
+                backend_name="demo-local",
                 model="simulated-legal-ai",
                 display_location="Offline Demo",
             ),
@@ -255,13 +256,14 @@ async def execute_llm_summary(req: SummarizeRequest) -> Tuple[SummarizeResponse,
 
     user_prompt = f"{prompt}\n\nDocument Text:\n{req.protected_text}"
     try:
-        backend = get_dispatcher().for_tier(tier)
+        backend = get_dispatcher().for_tier(tier, backend_name=req.backend_name)
         result = await backend.complete(system_prompt, user_prompt)
         return (
             SummarizeResponse(
                 success=True,
                 summary=result.text,
                 tier=tier,
+                backend_name=result.backend_name,
                 model=result.model,
                 display_location=result.display_location,
             ),
@@ -274,6 +276,7 @@ async def execute_llm_summary(req: SummarizeRequest) -> Tuple[SummarizeResponse,
                 success=False,
                 summary="",
                 tier=tier,
+                backend_name=req.backend_name,
                 model="",
                 error=f"The {label} AI service is temporarily unavailable. Nothing was sent.",
             ),

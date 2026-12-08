@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Sparkles,
   X,
@@ -13,13 +13,15 @@ import {
   RotateCcw,
   Bot
 } from 'lucide-react';
-import { AIChatMessage, AITier, SelfPromptAction } from '../lib/types';
+import { AIChatMessage, AIOptionInfo, AIOptionsResponse, AITier, SelfPromptAction } from '../lib/types';
 import { downloadTextFile } from '../lib/restore';
+
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
 interface AICopilotDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onExecutePrompt: (tier: AITier, prompt: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
+  onExecutePrompt: (tier: AITier, prompt: string, backendName?: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: any) => void;
   isLoading: boolean;
 }
@@ -85,8 +87,45 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
 }) => {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [customInput, setCustomInput] = useState<string>('');
-  const [tier] = useState<AITier>('demo');
+  const [aiOptions, setAiOptions] = useState<AIOptionInfo[]>([
+    {
+      tier: 'standard',
+      backend_name: 'public-openai',
+      enabled: false,
+      label: 'OpenAI (Public API)',
+      privacy_label: 'Public provider (OpenAI)',
+      region: 'eu-west',
+      display_location: 'OpenAI (Public API)',
+    },
+  ]);
+  const [selectedBackend, setSelectedBackend] = useState<string>('public-openai');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch(`${BACKEND_URL}/api/llm/options`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: AIOptionsResponse | null) => {
+        if (active && data?.options?.length) {
+          const nonDemo = data.options.filter((o) => o.tier !== 'demo');
+          if (nonDemo.length > 0) {
+            setAiOptions(nonDemo);
+            const firstEnabled = nonDemo.find((o) => o.enabled);
+            if (firstEnabled) {
+              setSelectedBackend((prev) =>
+                nonDemo.some((o) => o.backend_name === prev && o.enabled) ? prev : firstEnabled.backend_name
+              );
+            }
+          }
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isOpen]);
+
+  const selectedOption = aiOptions.find((o) => o.backend_name === selectedBackend) || aiOptions[0];
+  const tier = selectedOption.tier;
 
   if (!isOpen) return null;
 
@@ -101,7 +140,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(tier, item.prompt);
+      const res = await onExecutePrompt(tier, item.prompt, selectedOption.backend_name);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,
@@ -140,7 +179,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(tier, promptText);
+      const res = await onExecutePrompt(tier, promptText, selectedOption.backend_name);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
         id: `msg_${Date.now()}_a`,
@@ -200,6 +239,22 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      {/* AI Provider / Tier Selector */}
+      <div className="px-3.5 py-2 border-b border-[#e9e9e7] bg-white flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787774]">AI Mode</span>
+        <select
+          value={selectedOption.backend_name}
+          onChange={(e) => setSelectedBackend(e.target.value)}
+          className="text-[11px] font-medium text-[#37352f] bg-[#f7f7f5] border border-[#e9e9e7] rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-purple-500 max-w-[220px]"
+        >
+          {aiOptions.map((opt) => (
+            <option key={opt.backend_name || opt.label} value={opt.backend_name} disabled={!opt.enabled}>
+              {opt.label}{!opt.enabled ? ' (Unavailable)' : ''}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* 1-Click Self-Prompts (Quick Pills) */}

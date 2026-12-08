@@ -159,6 +159,22 @@ GDPR_CASES = [
         ],
         must_not_mask=[],
     ),
+    dict(
+        name="employment_grievance_prose_health_opinion_and_indirect_pi",
+        text=(
+            "Grievance investigation note: the only female team leader in the Manchester Office "
+            "was signed off work with work-related stress and panic attacks. "
+            "Her line manager described her as unreliable and too emotional during the review."
+        ),
+        must_mask=[
+            "the only female team leader in the Manchester Office",
+            "work-related stress",
+            "panic attacks",
+            "Her line manager",
+            "unreliable and too emotional",
+        ],
+        must_not_mask=[],
+    ),
 ]
 
 
