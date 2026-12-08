@@ -3,7 +3,9 @@
     "api.openai.com",
     "api.anthropic.com",
     "generativelanguage.googleapis.com",
-    "openrouter.ai"
+    "openrouter.ai",
+    "api.deepseek.com",
+    "chat.deepseek.com"
   ],
   "backends": [
     {
@@ -19,7 +21,7 @@
       "max_tokens_param": "max_completion_tokens",
       "max_tokens": 2000,
       "region": "eu-west",
-      "privacy_label": "Public provider (OpenAI) — placeholders only",
+      "privacy_label": "Public provider (OpenAI) \u2014 placeholders only",
       "display_location": "OpenAI (Public API)"
     },
     {
@@ -35,13 +37,13 @@
       "max_tokens_param": "max_tokens",
       "max_tokens": 2000,
       "region": "global",
-      "privacy_label": "Public provider (Gemini) — placeholders only",
+      "privacy_label": "Public provider (Gemini) \u2014 placeholders only",
       "display_location": "Gemini (Public API)"
     },
     {
       "name": "cloud-deepseek",
       "tier": "private",
-      "label": "Cloud DeepSeek (AWS / Azure / GCP)",
+      "label": "Cloud DeepSeek (UK region)",
       "protocol": "openai_compat",
       "base_url_env": "CLOUD_DEEPSEEK_BASE_URL",
       "default_base_url": "",
@@ -50,10 +52,13 @@
       "default_model": "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
       "allowed_hosts_env": "PRIVATE_LLM_ALLOWED_HOSTS",
       "max_tokens_param": "max_tokens",
-      "max_tokens": 2000,
-      "region": "cloud-dedicated",
-      "privacy_label": "Dedicated DeepSeek on AWS/Azure/GCP (backend setup in progress)",
-      "display_location": "Cloud DeepSeek"
+      "max_tokens": 4096,
+      "region": "uk-managed",
+      "privacy_label": "DeepSeek hosted by a UK-region cloud (managed, in-region)",
+      "display_location": "Cloud DeepSeek, UK",
+      "enabled_env": "CLOUD_DEEPSEEK_ENABLED",
+      "status_note": "Not yet provisioned.",
+      "strip_reasoning": true
     },
     {
       "name": "private-gpu-deepseek",
@@ -67,10 +72,12 @@
       "default_model": "deepseek-ai/DeepSeek-V3",
       "allowed_hosts_env": "PRIVATE_LLM_ALLOWED_HOSTS",
       "max_tokens_param": "max_tokens",
-      "max_tokens": 2000,
+      "max_tokens": 4096,
       "region": "private-gpu",
       "privacy_label": "Self-hosted DeepSeek on private GPUs (future enhancement)",
-      "display_location": "Private GPU DeepSeek"
+      "display_location": "Private GPU DeepSeek",
+      "enabled_env": "PRIVATE_GPU_DEEPSEEK_ENABLED",
+      "strip_reasoning": true
     }
   ]
 }

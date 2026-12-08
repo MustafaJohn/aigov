@@ -45,10 +45,11 @@ const DEFAULT_OPTIONS: AIOptionInfo[] = [
     tier: 'private',
     backend_name: 'cloud-deepseek',
     enabled: false,
-    label: 'Cloud DeepSeek (AWS / Azure / GCP)',
-    privacy_label: 'Dedicated DeepSeek on AWS/Azure/GCP (coming soon)',
-    region: 'cloud-dedicated',
-    display_location: 'Cloud DeepSeek',
+    label: 'Cloud DeepSeek (UK region)',
+    privacy_label: 'DeepSeek hosted by a UK-region cloud (managed, in-region)',
+    region: 'uk-managed',
+    display_location: 'Cloud DeepSeek, UK',
+    status_note: 'Not yet provisioned.',
   },
   {
     tier: 'private',
@@ -58,6 +59,7 @@ const DEFAULT_OPTIONS: AIOptionInfo[] = [
     privacy_label: 'Self-hosted DeepSeek on private GPUs (future)',
     region: 'private-gpu',
     display_location: 'Private GPU DeepSeek',
+    status_note: 'Not yet provisioned.',
   },
 ];
 
@@ -310,6 +312,11 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                 <p className="text-[10px] text-slate-500 mt-1 line-clamp-1" title={opt.privacy_label}>
                   {opt.privacy_label}
                 </p>
+                {!opt.enabled && opt.status_note && (
+                  <p className="text-[10px] text-slate-400 mt-0.5 italic line-clamp-1" title={opt.status_note}>
+                    {opt.status_note}
+                  </p>
+                )}
               </label>
             );
           })}

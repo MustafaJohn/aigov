@@ -231,3 +231,116 @@ def test_audit_record_writes_jsonl(tmp_path, monkeypatch):
     parsed = json.loads(lines[0])
     assert parsed["tier"] == "private"
     assert parsed["total_tokens"] == 140
+
+
+# ---------------------------------------------------------------------------------------------------
+# Private tier: DeepSeek-style reasoning output, kill switch, always-visible-but-disabled
+# ---------------------------------------------------------------------------------------------------
+from app.llm.llm_dispatch import strip_reasoning
+
+
+def test_strip_reasoning_handles_complete_unclosed_and_lone_closing_tags():
+    assert strip_reasoning("<think>plan: mention [PERSON 1]</think>The claim is disputed.") == "The claim is disputed."
+    assert strip_reasoning("A<think>x</think>B<THINK>y</THINK>C") == "ABC"
+    # ran out of tokens while thinking: nothing of the half-finished thought may survive
+    assert strip_reasoning("Answer start.<think>still reasoning and then it stops") == "Answer start."
+    assert strip_reasoning("<think>only reasoning, no answer") == ""
+    # template pre-filled the opening tag, so only the closing one appears
+    assert strip_reasoning("step 1... step 2...</think>\n\nFinal answer.") == "Final answer."
+    assert strip_reasoning("Plain answer, no tags.") == "Plain answer, no tags."
+
+
+def _private_cfg(**over):
+    base = dict(
+        name="cloud-private-gpu", tier="private", protocol="openai_compat",
+        base_url="https://gpu.uk.internal/v1", api_key="", model="deepseek-ai/DeepSeek-V4-Flash-0731",
+        max_tokens_param="max_tokens", max_tokens=4096, region="uk-dedicated",
+        privacy_label="Dedicated model", display_location="Private model, UK", enabled=True,
+    )
+    base.update(over)
+    return BackendConfig(**base)
+
+
+def _fake_client(*pieces):
+    class _C:
+        async def create(self, **kwargs):
+            return _FakeStream([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=p))], usage=None)
+                                for p in pieces])
+    return SimpleNamespace(chat=SimpleNamespace(completions=_C()))
+
+
+def test_reasoning_never_reaches_the_answer():
+    backend = Backend(_private_cfg(), client=_fake_client("<think>The client is [PERSON 1], so ", "</think>", "Summary: [PERSON 1] claims unpaid wages."))
+    res = asyncio.run(backend.complete("sys", "user"))
+    assert res.text == "Summary: [PERSON 1] claims unpaid wages."
+    assert "think" not in res.text.lower()
+
+
+def test_reasoning_only_reply_fails_closed():
+    backend = Backend(_private_cfg(), client=_fake_client("<think>thinking, thinking, cut off by max_tokens"))
+    try:
+        asyncio.run(backend.complete("sys", "user"))
+        assert False, "Expected DispatchError when no answer survives reasoning removal"
+    except DispatchError as exc:
+        assert "no answer" in str(exc)
+
+
+def _priv_entry(**over):
+    e = {
+        "name": "priv", "tier": "private", "protocol": "openai_compat",
+        "base_url_env": "PRIVATE_LLM_BASE_URL", "default_base_url": "",
+        "default_model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+        "allowed_hosts_env": "PRIVATE_LLM_ALLOWED_HOSTS", "enabled_env": "PRIVATE_LLM_ENABLED",
+    }
+    e.update(over)
+    return e
+
+
+def test_private_kill_switch_keeps_a_configured_tier_disabled_until_set_true(tmp_path, monkeypatch):
+    cfg = _write_cfg(tmp_path, {"disallowed_private_hosts": ["api.deepseek.com"], "backends": [_priv_entry()]})
+    monkeypatch.setenv("PRIVATE_LLM_BASE_URL", "https://gpu.uk.internal/v1")
+    monkeypatch.setenv("PRIVATE_LLM_ALLOWED_HOSTS", "gpu.uk.internal")
+
+    monkeypatch.delenv("PRIVATE_LLM_ENABLED", raising=False)
+    d = Dispatcher(config_path=cfg)
+    opt = {o.tier: o for o in d.options().options}["private"]
+    assert opt.enabled is False and "switched off" in (opt.status_note or "")
+    try:
+        d.for_tier("private")
+        assert False, "switched-off tier must fail closed"
+    except DispatchError:
+        pass
+
+    monkeypatch.setenv("PRIVATE_LLM_ENABLED", "false")
+    assert Dispatcher(config_path=cfg).options().options[-1].enabled is False
+
+    monkeypatch.setenv("PRIVATE_LLM_ENABLED", "true")
+    d = Dispatcher(config_path=cfg)
+    opt = {o.tier: o for o in d.options().options}["private"]
+    assert opt.enabled is True and opt.status_note is None
+    assert d.for_tier("private").cfg.model == "deepseek-ai/DeepSeek-V4-Flash-0731"
+
+
+def test_deepseek_own_api_is_refused_for_private_even_while_switched_off(tmp_path, monkeypatch):
+    cfg = _write_cfg(tmp_path, {"disallowed_private_hosts": ["api.deepseek.com"], "backends": [_priv_entry()]})
+    monkeypatch.setenv("PRIVATE_LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("PRIVATE_LLM_ALLOWED_HOSTS", "api.deepseek.com")
+    monkeypatch.delenv("PRIVATE_LLM_ENABLED", raising=False)
+    try:
+        Dispatcher(config_path=cfg)
+        assert False, "client data must never be pointed at DeepSeek's own hosted API"
+    except RuntimeError as exc:
+        assert "Security violation" in str(exc)
+
+
+def test_example_config_ships_both_deepseek_slots_visible_but_off(monkeypatch):
+    for v in ("CLOUD_DEEPSEEK_BASE_URL", "CLOUD_DEEPSEEK_ENABLED", "PRIVATE_GPU_DEEPSEEK_BASE_URL",
+              "PRIVATE_GPU_DEEPSEEK_ENABLED", "LLM_BACKENDS_CONFIG"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("ALLOW_EXAMPLE_BACKENDS_CONFIG", "true")
+    opts = {o.backend_name: o for o in Dispatcher().options().options}
+    for name in ("cloud-deepseek", "private-gpu-deepseek"):
+        assert opts[name].enabled is False
+        assert opts[name].status_note == "Not yet provisioned."
+    raw = json.loads((Path(__file__).resolve().parents[1] / "backend" / "backends.example.json").read_text())
+    assert {"api.deepseek.com", "chat.deepseek.com"} <= set(raw["disallowed_private_hosts"])

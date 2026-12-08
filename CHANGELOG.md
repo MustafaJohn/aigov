@@ -4,6 +4,24 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-08] - Private model tier made DeepSeek-ready, visible but switched off (Rishi)
+- **Decision:** Amaan's `cloud-deepseek` and `private-gpu-deepseek` backends are prepared for a DeepSeek model, but stay visible and **disabled** until `CLOUD_DEEPSEEK_ENABLED=true` is set. Nothing is deployed to any cloud yet; the choice between managed in-region (AWS Bedrock London / Azure UK South) and dedicated GPUs is recorded in `docs/private-llm-deployment.md` for the team to decide.
+- **Reason:** The tier, the options endpoint and the greyed-out card already existed, so the new work is making it safe to turn on later: a model that prints its reasoning must not leak that scratch work into the answer, DeepSeek's own China-hosted API must never be reachable as "private", and a configured endpoint must not be selectable until someone approves it.
+- **Key Changes:**
+  - `backend/app/llm/llm_dispatch.py`: `strip_reasoning()` removes `<think>…</think>` (complete, unclosed, or lone closing tag) before the guard and the lawyer see the answer; a reply with no answer left fails closed (`DispatchError`). New `enabled_env` kill switch and `status_note`; the private host allowlist check now runs whenever a URL is set, even while switched off; each disabled backend reports why (`status_note`).
+  - `backend/backends.example.json`: private default model `deepseek-ai/DeepSeek-V4-Flash-0731` (override with `CLOUD_DEEPSEEK_MODEL`), `enabled_env`, `strip_reasoning`, `max_tokens` 4096 for reasoning headroom, and `api.deepseek.com` / `chat.deepseek.com` added to `disallowed_private_hosts`.
+  - `backend/app/models.py`, `frontend/lib/types.ts`, `frontend/components/AILegalStudio.tsx`: optional `status_note` on `AIOptionInfo`, shown under the "Unavailable" badge. No other UI change.
+  - `backend/.env.example`: `CLOUD_DEEPSEEK_ENABLED=false`.
+  - `docs/private-llm-deployment.md` (new): the self-host-the-weights rule, managed vs dedicated options with cost shape, the controls required before switch-on, the switch-on and rollback steps.
+  - `scripts/check_private_llm.py` (new): smoke test for the private endpoint. Forces the tier on for one process only, checks the startup safety rules, that the model is listed, and that a reply comes back with reasoning removed and `[PERSON 1]` kept. Never prints the key.
+  - Decision recorded in the runbook: managed, in a UK region, starting with AWS Bedrock London (in-region DeepSeek V3.x, OpenAI-compatible, configuration only). Azure's newer DeepSeek models are `global-standard`, so not suitable for client data.
+- **Verification:**
+  - `tests/test_llm_dispatch.py`: all passing (new: reasoning stripping, reasoning-only reply fails closed, kill switch off/on, DeepSeek API host refused while switched off, example config ships both DeepSeek slots visible but off).
+  - `tests/test_summarize_endpoint.py` 7/7, `tests/eval_ingestion.py` 56/56, `tests/eval.py` passed, `tests/test_reviewer_fixes.py` 42/42, `tests/test_detection_regressions.py` and `tests/test_gdpr_personal_data.py` passing.
+  - `tsc --noEmit`: no new errors (`app/layout.tsx` `LayoutProps` was already failing on `main`).
+
+---
+
 ## [2026-12-07] - Personal Data Identification Specification & UK GDPR Detector/Guard Tuning
 - **Decision:** Saved the authoritative UK GDPR / DPA 2018 Personal Data Identification specification to `PERSONAL_DATA_SPECIFICATION.md`, tuned `PATTERNS` in `backend/app/detector/patterns.py` to close gaps against it (with zero hardcoded names), and fixed a redaction/guard boundary bug in `GuardEngine._unmask`.
 - **Reason:** Aligns detection strictly with UK GDPR Art 4(1)/4(5)/9/10 and ICO guidance (including vehicle registrations, physiological/mental health assessments, philosophical beliefs, criminal investigations/suspicion, and indirect/employment/financial/family attributes), while preventing masked `Label: [PLACEHOLDER]` sentences from bridging across adjacent labels during outbound guard scanning.

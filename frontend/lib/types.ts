@@ -98,6 +98,7 @@ export interface AIOptionInfo {
   privacy_label: string;
   region: string;
   display_location: string;
+  status_note?: string | null;
 }
 
 export interface AIOptionsResponse {

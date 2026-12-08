@@ -105,6 +105,7 @@ class AIOptionInfo(BaseModel):
     privacy_label: str
     region: str
     display_location: str
+    status_note: Optional[str] = None     # why a disabled option is disabled; None when enabled
 
 class AIOptionsResponse(BaseModel):
     allow_client_tier_selection: bool = True
