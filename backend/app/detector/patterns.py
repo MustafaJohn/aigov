@@ -49,6 +49,7 @@ PATTERNS = {
             r"\d{1,4}[A-Za-z]?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+"
             r"(?:Street|Road|Avenue|Lane|Drive|Grove|Way|Close|Gardens|Court|Boulevard|Hill|Walk|Terrace|Square|Crescent|Place|Mews|Row|Green|Park|Rise|View|Vale|Parade|Wharf|Quay|Circus|Broadway|Alley|Heath|Common|Mount|Ridge|Estate)"
             r"(?:,\s*[A-Z][a-z]+)?\b"
+            r"|(?i:\b(?:Flat|Apartment|Apt\.?|Unit|Suite|Room)\s+(?:No\.?\s*)?(?:[A-Z]?\d{1,4}[A-Za-z]?|\d{1,4}-[A-Za-z0-9]+)(?:\s*,\s*[A-Z][A-Za-z0-9\s'&-]{2,35}(?:House|Court|Mansions|Apartments|Tower|Lodge|Place|Building|Block|Hall|Mews))?)\b"
         ),
         "label": "Street Address",
     },
@@ -116,7 +117,8 @@ PATTERNS = {
     # UK GDPR Art 4(1) Direct Identifier: Vehicle registration numbers (labelled or standard UK DVLA format)
     "VEHICLE_REG": {
         "regex": re.compile(
-            r"(?i:\b(?:vehicle\s+(?:reg(?:istration)?(?:\s+(?:no\.?|number))?|plate)|number\s+plate|reg(?:istration)?\s+(?:no\.?|number|plate)|vrn)\s*[:#\-–]?\s*)([A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
+            r"(?i:\b(?:vehicle\s+(?:reg(?:istration)?(?:\s+(?:no\.?|number))?|plate)|number\s+plate|vrn)\s*[:#\-–]?\s*)([A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
+            r"|(?i:(?<!company\s)(?<!charity\s)(?<!vat\s)\breg(?:istration)?\s+(?:no\.?|number|plate)\s*[:#\-–]?\s*)((?=[A-Z0-9\s-]*[A-Z])[A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
             r"|\b([A-HJ-PR-Y]{2}\d{2}\s?[A-HJ-PR-Z]{3})\b"
         ),
         "label": "Vehicle Registration",
@@ -126,6 +128,40 @@ PATTERNS = {
         # HMCTS claim numbers (KB-2026-000123, CL-2025-000045) are publicly searchable and identify the matter.
         "regex": re.compile(r"\b(?:(?:MAT|REF|CLM|FILE|CAS|CASE|ACT|EMP)[\/-][A-Za-z0-9\/-]{4,15}|[A-Z]{2,4}[\/-]\d{4}[\/-][A-Za-z0-9\/-]{3,10}|[A-Z]{1,3}\d{0,2}-\d{4}-\d{6})\b"),
         "label": "Matter/Case Ref",
+    },
+    # Corporate / Business identifiers: UK Companies House, VAT, Charity & LEI registration numbers
+    "COMPANY_REG_NUMBER": {
+        "regex": re.compile(
+            r"(?i:\b(?:company\s+(?:reg(?:istration)?\s*(?:no\.?|number)|no\.?|number)|co\.?\s*reg(?:istration)?\s*(?:no\.?|number)|"
+            r"registered\s+(?:company\s+)?(?:no\.?|number)|crn|companies\s+house\s*(?:no\.?|number)|"
+            r"registered\s+in\s+(?:england(?:\s+and\s+wales)?|scotland|northern\s+ireland|wales)\s*(?:under|with)?\s*(?:company\s+)?(?:no\.?|number)?|"
+            r"(?:registered\s+)?charity\s+(?:reg(?:istration)?\s*)?(?:no\.?|number)|vat\s+(?:reg(?:istration)?\s*)?(?:no\.?|number)|lei)(?!\w)"
+            r"[ \t]*(?:is[ \t]+)?[:#\-–(]?[ \t]*)([A-Z]{0,3}\d{6,10}[A-Z]?|GB\d{9,12}|[0-9A-Z]{20})\b"
+            r"|\b((?:SC|NI|OC|SO|NC|SL|LP|FC|SE|CE|IP)\d{6}[A-Z]?)\b"
+        ),
+        "label": "Company Registration No.",
+    },
+    # Corporate financial valuations & metrics
+    "COMPANY_VALUATION": {
+        "regex": re.compile(
+            r"(?i:\b(?:(?:pre-money|post-money|company|business|enterprise|equity|asset|portfolio|goodwill|fair\s+market)?\s*valuation|"
+            r"enterprise\s+value|equity\s+value|market\s+capitalisation|market\s+cap|annual\s+(?:turnover|revenue)|net\s+assets|gross\s+revenue|"
+            r"ebitda(?:\s+multiple)?|share\s+capital|purchase\s+price|deal\s+value|consideration\s+value|shareholding|equity\s+stake|majority\s+stake|minority\s+stake)\b"
+            r"[ \t]*(?:of|at|is|was|estimated\s+at|valued\s+at)?[ \t]*[:\-–]?[ \t]*"
+            r"(?:(?:£|\$|€)\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|billion|thousand|mn|bn|k|m))?\b|\d+(?:\.\d+)?\s*(?:million|billion|mn|bn|%|\s*x)\b(?:\s*(?:GBP|USD|EUR|ordinary\s+shares|shares|equity))?))"
+            r"|(?i:\bvalued\s+at\s+(?:(?:£|\$|€)\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|billion|thousand|mn|bn|k|m))?\b|\d+(?:\.\d+)?\s*(?:million|billion|mn|bn)\s+(?:GBP|USD|EUR)\b))"
+        ),
+        "label": "Company Valuation",
+    },
+    # Relevant commercial/corporate business metadata (non-personal unless tied to a sole trader)
+    "BUSINESS_INFO": {
+        "regex": re.compile(
+            r"(?i:\b(?:registered\s+(?:office|address)|principal\s+place\s+of\s+business|trading\s+(?:name|as)|sic\s+code|business\s+sector|"
+            r"parent\s+company|ultimate\s+parent|subsidiary\s+of|beneficial\s+owner(?:ship)?|person\s+with\s+significant\s+control|\bpsc\b|"
+            r"credit\s+facility|loan\s+facility|incorporation\s+date|board\s+resolution|shareholder\s+structure)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{1,86}[^\s.;])?)"
+            r"|(?i:\btrading\s+as\s+)([A-Z][A-Za-z0-9\s&'.-]{2,45})(?=[.,;\n]|$)"
+        ),
+        "label": "Business Information",
     },
     "REFERENCE": {
         # Personal reference numbers, defined by shape rather than by scheme so unseen schemes are covered:
@@ -161,10 +197,26 @@ PATTERNS = {
     # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment, physical & mental health)
     "HEALTH_DATA": {
         "regex": re.compile(
-            r"(?i:\b(?:diagnosis|medical\s+(?:condition|examination|report|record|history)|health\s+condition|medication|prescription|treatment|allerg(?:y|ies)|disability|injur(?:y|ies)|heart\s+rate|blood\s+pressure|bmi|physical\s+(?:limitation|condition)|mental\s+(?:health(?:\s+assessment)?|state)|psychological\s+(?:report|assessment)|psychiatric\s+(?:report|assessment)|personality\s+assessment|cognitive\s+assessment|emotional\s+distress|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
-            r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|treated\s+for|undergoing\s+treatment\s+for|prescribed|hospitalised\s+(?:for|with)|medical\s+history\s+of)[ \t]+)(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
-            r"|(?i:\b(?:signed\s+off(?:\s+work)?|off\s+(?:work\s+)?sick|absent\s+from\s+work|sick\s+leave|medical\s+leave|fit\s+note|gp\s+(?:note|letter|report|referral)|occupational\s+health\s+(?:referral|assessment|report)|reasonable\s+adjustments?)[ \t]+(?:due\s+to|for|with|citing|stating|regarding|relating\s+to)[ \t]+)([A-Za-z0-9][A-Za-z0-9\s,'-]{2,60}[^\s.,;])(?=[.,;\n]|$|\s+(?:and|which|since|from|in\s+\d{4}))"
-            r"|(?i:\b(?:work-related\s+stress|clinical\s+depression|post-traumatic\s+stress(?:\s+disorder)?|ptsd|generalised\s+anxiety(?:\s+disorder)?|panic\s+attacks?|suicidal\s+(?:thoughts?|ideation)|self-harm|chronic\s+(?:pain|fatigue|illness)|mental\s+impairment|physical\s+impairment|occupational\s+therapy|cognitive\s+behavioural\s+therapy|counselling\s+sessions?)\b)"
+            r"(?i:\b(?:diagnosis|medical\s+(?:condition|examination|report|record|history|notes|restriction)|clinical\s+notes|gp\s+notes|prognosis|"
+            r"health\s+(?:condition|status)|medication|prescription|treatment|allerg(?:y|ies)|disability(?:\s+status)?|injur(?:y|ies)|heart\s+rate|blood\s+pressure|bmi|"
+            r"physical\s+(?:limitation|condition)|mental\s+(?:health(?:\s+assessment)?|state|wellbeing)|emotional\s+(?:wellbeing|distress)|"
+            r"psychological\s+(?:report|assessment|state)|psychiatric\s+(?:report|assessment|history)|personality\s+assessment|cognitive\s+assessment|"
+            r"hospital\s+admission|surgical\s+history|sick\s+days|sickness\s+absence|illness|symptoms|blood\s+(?:type|group))[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
+            r"|(?i:\b(?:diagnosed\s+with|suffers?\s+from|suffering\s+from|experiencing|complaining\s+of|treated\s+for|undergoing\s+(?:treatment|therapy|surgery|counselling|rehabilitation)\s+for|"
+            r"prescribed|taking\s+medication\s+for|hospitalised\s+(?:for|with)|admitted\s+to\s+hospital\s+(?:for|with)|"
+            r"referred\s+to\s+(?:occupational\s+health|psychiatry|physiotherapy|counselling)|recovering\s+from|medical\s+history\s+of|living\s+with)[ \t]+)"
+            r"(?!(?:in|on|at|since|during|after|before)\b)([A-Za-z0-9][A-Za-z0-9\s,'-]{1,58}\S)(?=[.,;\n]|$|\s+(?:and|which|since|in\s+\d{4}))"
+            r"|(?i:\b(?:signed\s+off(?:\s+work)?|off\s+(?:work\s+)?sick|absent\s+from\s+work|sick\s+leave|medical\s+leave|fit\s+note|gp\s+(?:note|letter|report|referral)|"
+            r"occupational\s+health\s+(?:referral|assessment|report)|reasonable\s+adjustments?|unfit\s+for\s+work)[ \t]+(?:due\s+to|for|with|citing|stating|regarding|relating\s+to)[ \t]+)"
+            r"([A-Za-z0-9][A-Za-z0-9\s,'-]{2,60}[^\s.,;])(?=[.,;\n]|$|\s+(?:and|which|since|from|in\s+\d{4}))"
+            r"|(?i:\b(?:work-related\s+stress|acute\s+stress\s+reaction|clinical\s+depression|major\s+depressive\s+disorder|bipolar\s+disorder|schizophrenia|"
+            r"post-traumatic\s+stress(?:\s+disorder)?|ptsd|generalised\s+anxiety(?:\s+disorder)?|obsessive[\s-]compulsive\s+disorder|\bocd\b|"
+            r"autism\s+spectrum(?:\s+disorder)?|\badhd\b|eating\s+disorder|anorexia|bulimia|panic\s+attacks?|suicidal\s+(?:thoughts?|ideation)|self-harm|"
+            r"nervous\s+breakdown|mental\s+(?:health\s+crisis|breakdown|impairment)|physical\s+impairment|chronic\s+(?:pain|fatigue|illness)|"
+            r"type\s+[12]\s+diabetes|diabetes|epilepsy|asthma|hypertension|cancer|chemotherapy|radiotherapy|fibromyalgia|arthritis|migraine|insomnia|"
+            r"miscarriage|post-natal\s+depression|pregnancy\s+complications?|fertility\s+treatment|\bivf\b|antidepressants?|sertraline|fluoxetine|citalopram|insulin|"
+            r"occupational\s+therapy|physiotherapy|psychotherapy|cognitive\s+behavioural\s+therapy|counselling\s+sessions?|wheelchair\s+user|hearing\s+loss|visual\s+impairment|"
+            r"broken\s+(?:arm|leg|wrist|ankle|rib)|knee\s+replacement|hip\s+replacement|spinal\s+surgery|heart\s+attack)\b)"
         ),
         "label": "Health Data",
     },
@@ -181,6 +233,7 @@ PATTERNS = {
         "regex": re.compile(
             r"(?i:\b(?:race|ethnic(?:ity|\s+background|\s+origin)?|religion|religious\s+beliefs?|philosophical\s+beliefs?|faith|political\s+(?:opinion|affiliation|party|views?)|trade\s+union(?:\s+membership)?|union\s+membership|sexual\s+orientation|sex\s+life)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
             r"|(?i:\bmember\s+of\s+(?:the\s+)?)([A-Z][A-Za-z\s&-]{2,40}?\s+(?:Union|Party))\b"
+            r"|(?i:\b(?:practising\s+(?:Muslim|Christian|Jewish|Hindu|Sikh|Buddhist|Catholic)|attends\s+(?:church|mosque|synagogue|temple|gurdwara)|same-sex\s+(?:partner|spouse|marriage))\b)"
             r"|\b(?:UNISON|UNITE|GMB|RMT|NASUWT|NEU|BMA|TUC)\s+(?:member|rep(?:resentative)?|steward)\b"
         ),
         "label": "Special Category Data",
@@ -193,23 +246,65 @@ PATTERNS = {
         ),
         "label": "Criminal Offence Data",
     },
-    # UK GDPR Article 4(1) Opinions, behavioural observations & allegations in grievances/investigations
+    # UK GDPR Article 4(1) / Art 9 (when emotional/mental state): Subjective opinions, behavioural observations & allegations
     "OPINION_ALLEGATION": {
         "regex": re.compile(
-            r"(?i:\b(?:described|referred\s+to|characterised|characterized|labelled|labeled|perceived|regarded|viewed|noted|reported|assessed)\s+(?:him|her|them|the\s+(?:claimant|employee|grievant|complainant|worker|staff\s+member))\s+(?:as|to\s+be)\s+)([^\n.;]{3,78}[^\s.;])"
+            r"(?i:\b(?:described|referred\s+to|characterised|characterized|labelled|labeled|perceived|regarded|viewed|noted|reported|assessed|considered|found|deemed|judged)\s+"
+            r"(?:him|her|them|the\s+(?:claimant|employee|grievant|complainant|worker|staff\s+member|applicant|respondent|defendant|witness)|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:as|to\s+be)\s+)([^\n.;]{3,78}[^\s.;])"
             r"|(?i:\b(?:alleged\s+that\s+(?:he|she|they)\s+(?:was|were|had)|accused\s+(?:him|her|them)\s+of|complaints?\s+(?:that|about)\s+(?:him|her|them)\s+(?:being|was|were|having)?)[ \t]+)([^\n.;]{3,78}[^\s.;])"
+            r"|(?i:\b(?:emotional\s+state|temperament|demeanour|performance\s+(?:review|rating|assessment|concerns?)|credibility\s+assessment)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{1,76}[^\s.;])?)"
+            r"|(?i:\b(?:he|she|they|the\s+(?:claimant|employee|worker|applicant|grievant|complainant|respondent|defendant|witness)|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+"
+            r"(?:is|was|were|seemed|seems|appeared|appears|became|acted|behaved|sounded|felt)\s+)"
+            r"((?:(?:very|too|overly|extremely|visibly|emotionally|mentally|increasingly|rather|quite|somewhat|consistently)\s+)?"
+            r"(?:emotional(?:ly)?|unreliable|unstable|erratic|volatile|temperamental|distressed|anxious|depressed|stressed|overwhelmed|tearful|agitated|"
+            r"hostile|aggressive|confrontational|defensive|abrasive|intimidating|uncooperative|insubordinate|disruptive|incompetent|untrustworthy|"
+            r"dishonest|manipulative|negligent|burnt[\s-]out|fragile|demotivated|disengaged|underperforming|unable\s+to\s+cope|irrational|unprofessional)"
+            r"(?:\s+(?:and|or|,)\s+(?:too\s+|very\s+|overly\s+|extremely\s+|emotionally\s+)?[a-z][a-z\s-]{2,35})?)(?=[.,;\n]|$|\s+(?:during|at|in|when|with|towards|around))"
+            r"|(?i:\b(?:his|her|their)\s+(?:emotional\s+state|temperament|demeanour|attitude|behaviour|conduct)\s+(?:is|was|appeared|seemed|remained)\s+)([^\n.;]{3,65}[^\s.;])"
         ),
-        "label": "Opinion/Allegation",
+        "label": "Opinion/Emotional State",
+    },
+    # UK GDPR Article 4(1) & Recital 26: Indirect identifiers combining role, location, age, dates, incident or family details
+    "INDIRECT_IDENTIFIER": {
+        "regex": re.compile(
+            r"(?i:\b((?:the\s+only|the\s+sole)\s+(?:female|male|woman|man|junior|senior|disabled|pregnant|black|asian|ethnic\s+minority)?[ \t]*[a-z][a-z\s-]{2,40}?\s+(?:in|at|for|of)\s+(?:the\s+)?[A-Z][A-Za-z0-9\s&-]{2,40}))(?=[.,;\n]|$|\s+(?:who|and|which))"
+            r"|(?i:\b(the\s+(?:managing\s+director|chief\s+executive|senior\s+partner|sole\s+(?:director|trader|proprietor|partner)|head\s+of\s+[a-z\s]{2,25}|regional\s+manager|branch\s+manager)\s+(?:of|at|in|for)\s+(?:the\s+)?[A-Z][A-Za-z0-9\s&.-]{2,45}))(?=[.,;\n]|$|\s+(?:who|and|which))"
+            r"|(?i:\b((?:a|an)\s+\d{1,3}[\s-]year[\s-]old\s+(?:male|female|man|woman|patient|employee|claimant|solicitor|driver|resident|worker|student|client|individual)(?:\s+(?:living|residing|working|based|from|in|at|with)\s+[^\n.;]{3,50})?))(?=[.,;\n]|$)"
+            r"|(?i:\b((?:patient|employee|resident|witness|claimant|individual|applicant|driver)\s+aged\s+\d{1,3}(?:\s+(?:with|in|at|from)\s+[^\n.;]{3,50})?))(?=[.,;\n]|$)"
+            r"|(?i:\b((?:the\s+)?(?:neighbour|resident|witness|tenant|occupant)\s+(?:living|residing|staying|at|in)\s+(?:flat|apartment|apt\.?|unit|room|house)\s+[A-Za-z0-9-]+(?:\s+who\s+[^\n.;]{3,55})?))(?=[.,;\n]|$)"
+            r"|(?i:\b((?:joined|appointed|promoted|dismissed|terminated|suspended|made\s+redundant|resigned|retired|graduated(?:\s+from\s+[A-Z][A-Za-z\s&]{2,35})?)\s+(?:on|in)\s+(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{4})?(?:\s+from\s+(?:the\s+)?[A-Za-z\s&-]{3,35})?))(?=[.,;\n]|$)"
+            r"|(?i:\b((?:his|her|their|the\s+(?:claimant|employee|respondent|defendant|applicant|witness)['’]s)\s+(?:spouse|wife|husband|partner|widow|widower|son|daughter|child|children|mother|father|parent|sister|brother|dependant|dependants|next\s+of\s+kin)(?:\s+and\s+(?:two|three|four|\d+)\s+(?:children|dependants))?))\b(?!\s*,\s*(?:[A-Z]|;))"
+            # Incident report dates, timestamps & chronology anchors
+            r"|(?i:\b(?:date\s+of\s+(?:the\s+)?(?:incident|accident|event|offence|assault|grievance|injury)|incident\s+(?:date|time|date\s+and\s+time)|time\s+of\s+(?:the\s+)?(?:incident|accident|event))[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{1,60}[^\s.;])?)"
+            r"|(?i:\b((?:the\s+)?(?:incident|accident|altercation|assault|collision|breach|grievance|argument|harassment|episode|theft)\s+(?:occurred|took\s+place|happened|began|escalated|was\s+reported|was\s+recorded|was\s+witnessed)\s+(?:on|at)\s+(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{2,4})?|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})(?:[ \t]+(?:at|around|between)[ \t]+[^\n.,;]{3,30})?))(?=[.,;\n]|$)"
+            r"|(?i:\b(?:(?:called\s+(?:the\s+)?police|ambulance\s+arrived|reported\s+the\s+incident|witnessed\s+the\s+incident|attended\s+the\s+scene)\s+(?:on|at)\s+(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{2,4})?|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}|\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?)))\b"
+            r"|(?i:\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{2,4})?|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})(?:\s*,?\s*(?:at|around|approx\.?)\s*|\s*\(\s*)\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?\)?)\b"
+            r"|(?i:\b(?:at|around|approximately)\s+\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?(?:\s+on\s+(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{2,4})?|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}))?|between\s+\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?\s+and\s+\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?(?:\s+on\s+(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{2,4})?|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}))?)\b"
+            r"|(?im)^[ \t]*(?:[-*•]\s*)?(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}(?:\s+\d{1,2}[:.]\d{2})?|\d{1,2}[:.]\d{2}\s*(?:am|pm|hrs)?)(?=[ \t]*[-–—:])"
+        ),
+        "label": "Indirect Identifier",
     },
     # UK GDPR Article 4(1) personal attributes: economic, physical, cultural, social, professional, educational, family, indirect identifiers
     "PERSONAL_ATTRIBUTE": {
         "regex": re.compile(
             r"(?i:\b(?:salary|remuneration|annual\s+pay|wage|income|pension|tax\s+code|benefits?|welfare|debts?|loans?|mortgage|credit\s+(?:score|history)|financial\s+(?:interest|status)|"
             r"job\s+title|occupation|employer|workplace|department|employment\s+(?:date|history|status)|start\s+date|dismissal(?:\s+date)?|promotion|grievance|disciplinary\s+(?:record|action|outcome)|work\s+history|"
-            r"education|university|college|degree|graduation\s+date|qualifications?|hobbies|interests|height|weight|eye\s+colour|hair\s+colour|"
-            r"marital\s+status|family\s+(?:status|relationship)|spouse|wife|husband|partner|children|dependants?|next\s+of\s+kin|cultural\s+background|nationality|citizenship|age|allegation|complaint)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}[^\s.;])?)"
-            r"|(?i:\b(the\s+only\s+(?:female|male|woman|man|junior|senior|disabled|pregnant|black|asian|ethnic\s+minority)?[ \t]*[a-z][a-z\s-]{2,40}?\s+(?:in|at)\s+(?:the\s+)?[A-Z][A-Za-z\s&-]{2,40}))(?=[.,;\n]|$|\s+(?:who|and|which))"
+            r"education|university|college|degree|graduation\s+date|qualifications?|hobbies|interests|height|weight|appearance|physical\s+description|distinguishing\s+features?|build|complexion|facial\s+hair|hair(?:\s+colour)?|eye\s+colour|scars?|tattoos?|"
+            r"marital\s+status|family\s+(?:status|relationship)|spouse|wife|husband|partner|children|dependants?|next\s+of\s+kin|cultural\s+background|nationality|citizenship|age|allegation|complaint)[ \t]*[:\-–][ \t]*)([^\s.;](?:[^\n.;]{0,78}?[^\s.,;])?)(?=[.;\n]|$|\s*,\s*(?:Company|Co\.?\s*Reg|CRN|VAT|Charity|LEI|annual|valuation|EBITDA|net\s+assets|share|registered|principal|NI|DOB|tel|email)\b)"
             r"|(?i:\b((?:his|her|their)\s+(?:line\s+manager|supervisor|gp|therapist|union\s+rep(?:resentative)?))\b)"
+            # Prose height and weight
+            r"|(?i:\b(?:height\s+(?:of|around|approx(?:imately)?\.?|was|is)\s+|weighing\s+|weighs\s+|weight\s+(?:of|around|approx(?:imately)?\.?|was|is)\s+))(\d{2,3}(?:\.\d+)?\s?(?:cm|kg|kilograms?|lbs?|pounds?|st(?:one)?(?:\s*\d{1,2}\s*(?:lbs?|pounds?))?)|[4-7](?:\s*(?:ft\.?|feet)\s*\d{1,2}(?:\s*(?:in\.?|inches?))?|['’]\s?\d{1,2}[\"”]?)|1\.\d{2}\s?m)\b"
+            r"|(?i:\b(?:(?:1[4-9]\d|2[0-2]\d)\s?cm|1\.[4-9]\d\s?m\s+tall|[4-7]\s*(?:ft\.?|feet)(?:\s*\d{1,2}\s*(?:in\.?|inches?))?|(?:[4-9]\d|1\d{2}|2[0-5]\d)\s?(?:kg|kilograms?|lbs|pounds)|(?:[6-9]|1\d|2\d)\s*(?:stone|st)\s*(?:\d{1,2}\s*(?:lbs?|pounds?))?))\b"
+            r"|\b[4-7]['’]\s?\d{1,2}[\"”]?(?!\d)"
+            # Prose physical appearance & distinguishing characteristics
+            r"|(?i:\b(?:(?:short|long|curly|straight|wavy|cropped|shoulder-length|dark|blonde|blond|fair|brown|black|grey|ginger|red|auburn|silver|white|thinning|receding)\s+){1,2}hair\b)"
+            r"|(?i:\b(?:blue|brown|green|hazel|grey|amber)\s+eyes\b)"
+            r"|(?i:\b(?:pale|fair|olive|dark|tanned|ruddy|freckled)\s+complexion\b)"
+            r"|(?i:\b(?:slim|slender|medium|heavy|stocky|athletic|muscular|broad|slight|petite)\s+build\b)"
+            r"|(?i:\b(?:wears|wearing)\s+(?:glasses|spectacles|a\s+hearing\s+aid|a\s+headscarf|a\s+turban|a\s+hijab)\b)"
+            r"|(?i:\b(?:clean-shaven|full\s+beard|grey\s+beard|thick\s+beard|goatee|moustache|completely\s+bald|shaven\s+head)\b)"
+            r"|(?i:\b(?:(?:visible|distinctive|prominent|facial|large|small)\s+)?(?:scar|scars|tattoo|tattoos|birthmark|piercing)(?:\s+(?:on|above|below|across|near)\s+(?:his|her|their|the)\s+[a-z\s]{2,28})?)\b"
+            r"|(?i:\bwalks?\s+with\s+(?:a\s+)?(?:distinctive\s+|noticeable\s+|pronounced\s+)?limp)\b"
         ),
         "label": "Personal Attribute",
     },
@@ -221,12 +316,47 @@ PLACEHOLDER_PREFIX = {
     "ACCOUNT_NUMBER": "ACCOUNT", "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
     "LOCATION_COORDS": "LOCATION", "ONLINE_ID": "ONLINE ID",
     "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE", "VEHICLE_REG": "VEHICLE",
-    "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "REFERENCE": "REF",
+    "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE",
+    "COMPANY_REG_NUMBER": "COMPANY REG", "COMPANY_VALUATION": "VALUATION", "BUSINESS_INFO": "BUSINESS INFO",
+    "REFERENCE": "REF",
     "HEALTH_DATA": "HEALTH", "BIOMETRIC_GENETIC": "BIOMETRIC", "SPECIAL_CATEGORY": "SPECIAL CATEGORY",
-    "CRIMINAL_DATA": "CRIMINAL", "OPINION_ALLEGATION": "OPINION", "PERSONAL_ATTRIBUTE": "ATTRIBUTE", "CUSTOM": "CUSTOM",
+    "CRIMINAL_DATA": "CRIMINAL", "OPINION_ALLEGATION": "OPINION", "INDIRECT_IDENTIFIER": "INDIRECT ID",
+    "PERSONAL_ATTRIBUTE": "ATTRIBUTE", "CUSTOM": "CUSTOM",
 }
 # Only placeholders this system issues are treated as already masked; "[JOHN SMITH]" is not a placeholder.
 PLACEHOLDER_REGEX = re.compile(r"\[(?:" + "|".join(sorted(set(PLACEHOLDER_PREFIX.values()), key=len, reverse=True)) + r") \d+\]")
+
+EMOTIONAL_STATE_RE = re.compile(
+    r"\b(?:emotional(?:ly)?|distressed|mental|psych(?:ological|iatric)|stress(?:ed)?|anxi(?:ety|ous)|"
+    r"depress(?:ed|ion)|burn[\s-]?out|unstable|fragile|tearful|agitated|overwhelmed|panic|wellbeing|cope)\b",
+    re.IGNORECASE,
+)
+
+SPECIAL_CATEGORY_TYPES = {"HEALTH_DATA", "BIOMETRIC_GENETIC", "SPECIAL_CATEGORY"}
+CRIMINAL_OFFENCE_TYPES = {"CRIMINAL_DATA"}
+CORPORATE_BUSINESS_TYPES = {"ORGANISATION", "COMPANY_REG_NUMBER", "COMPANY_VALUATION", "BUSINESS_INFO"}
+
+
+def classify_gdpr_category(entity_type: str, text: str = "") -> str:
+    """
+    Map a detected entity type (and optionally its text) to the UK GDPR / corporate tier:
+      - SPECIAL_CATEGORY: Art 9 data (health, biometric/genetic, race/religion/union/etc., emotional/mental state)
+      - CRIMINAL_OFFENCE: Art 10 / DPA 2018 criminal convictions & offences
+      - CORPORATE_BUSINESS: Company entities, registrations, valuations, and corporate info (not personal data)
+      - ORDINARY_PERSONAL: Art 4(1) direct & indirect personal identifiers and non-health opinions
+    """
+    t = (entity_type or "").upper()
+    if t in SPECIAL_CATEGORY_TYPES:
+        return "SPECIAL_CATEGORY"
+    if t in CRIMINAL_OFFENCE_TYPES:
+        return "CRIMINAL_OFFENCE"
+    if t == "OPINION_ALLEGATION" and text and EMOTIONAL_STATE_RE.search(text):
+        return "SPECIAL_CATEGORY"
+    if t in CORPORATE_BUSINESS_TYPES:
+        return "CORPORATE_BUSINESS"
+    if t == "CUSTOM" or t.startswith("CUSTOM:"):
+        return "CUSTOM"
+    return "ORDINARY_PERSONAL"
 
 _NAME = NAME_TOKEN
 _NAME_SEQ = rf"{_NAME}(?:[ \t]+(?:{PARTICLE_RE}[ \t]+)*{_NAME}){{0,2}}"

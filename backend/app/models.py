@@ -58,12 +58,14 @@ class DetectedEntity(BaseModel):
     canonical_id: Optional[str] = None
     surface_forms: List[str] = Field(default_factory=list)
     tier: str = "confident"  # confident, uncertain, manual
+    gdpr_category: str = "ORDINARY_PERSONAL"  # ORDINARY_PERSONAL, SPECIAL_CATEGORY, CRIMINAL_OFFENCE, CORPORATE_BUSINESS, CUSTOM
 
 class DetectionResult(BaseModel):
     doc_id: str
     entities: List[DetectedEntity] = Field(default_factory=list)
     total_entities: int = 0
     entities_by_type: Dict[str, int] = Field(default_factory=dict)
+    gdpr_summary: Dict[str, int] = Field(default_factory=dict)
 
 class OutboundCheckRequest(BaseModel):
     doc_id: str
@@ -83,6 +85,7 @@ class SummarizeRequest(BaseModel):
     backend_name: Optional[str] = None
     protected_text: str
     instructions: Optional[str] = "Provide a concise legal summary of the following document."
+    practice_area: Optional[str] = None
     active_entities: List[DetectedEntity] = Field(default_factory=list)
     acknowledged_review_items: bool = False    # lawyer has confirmed the guard's review items are not personal details
 
@@ -110,6 +113,24 @@ class AIOptionInfo(BaseModel):
 class AIOptionsResponse(BaseModel):
     allow_client_tier_selection: bool = True
     options: List[AIOptionInfo] = Field(default_factory=list)
+
+
+class ExportNote(BaseModel):
+    title: str
+    content: str
+    category: Optional[str] = "General"
+    created_at: Optional[str] = ""
+
+
+class ExportDocumentRequest(BaseModel):
+    filename: str = "document"
+    format: Literal["docx", "pdf", "txt"] = "docx"
+    redaction_mode: Literal["restorable", "permanent"] = "restorable"
+    include_hidden: bool = False
+    include_annotations: bool = True
+    blocks: List[Block] = Field(default_factory=list)
+    entities: List[DetectedEntity] = Field(default_factory=list)
+    notes: List[ExportNote] = Field(default_factory=list)
 
 class AuditRecord(BaseModel):
     timestamp: str

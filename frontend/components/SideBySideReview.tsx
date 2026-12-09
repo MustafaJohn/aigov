@@ -19,15 +19,29 @@ import {
   CreditCard,
   Shield
 } from 'lucide-react';
-import { Block, DetectedEntity } from '../lib/types';
-import { generateProtectedBlockText, compileProtectedDocument, downloadTextFile, generateNextJargon } from '../lib/restore';
+import { Block, CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
+import {
+  generateProtectedBlockText,
+  compileProtectedDocument,
+  downloadTextFile,
+  GDPR_CATEGORY_META,
+  getEntityGDPRCategory,
+} from '../lib/restore';
 
 interface SideBySideReviewProps {
   blocks: Block[];
   entities: DetectedEntity[];
   onToggleEntity: (entityId: string) => void;
-  onAddManualEntity: (text: string, blockId?: string, entityType?: string, annotation?: string) => void;
+  onAddManualEntity: (
+    text: string,
+    blockId?: string,
+    entityType?: string,
+    annotation?: string,
+    gdprCategory?: GDPRCategory
+  ) => void;
   onRemoveEntity: (entityId: string) => void;
+  customCategories?: CustomAnnotationCategory[];
+  onAddCustomCategory?: (name: string, gdprCategory: GDPRCategory) => CustomAnnotationCategory | null;
   includeHidden: boolean;
   onToggleIncludeHidden: () => void;
   onProceedToAI: () => void;
@@ -46,6 +60,8 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   onToggleEntity,
   onAddManualEntity,
   onRemoveEntity,
+  customCategories = [],
+  onAddCustomCategory,
   includeHidden,
   onToggleIncludeHidden,
   onProceedToAI,
@@ -57,7 +73,11 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   onAddQuickNote,
 }) => {
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('ALL');
+  const [selectedGdprFilter, setSelectedGdprFilter] = useState<'ALL' | GDPRCategory>('ALL');
   const [customTerm, setCustomTerm] = useState<string>('');
+  const [showNewCatCreator, setShowNewCatCreator] = useState<boolean>(false);
+  const [newCatName, setNewCatName] = useState<string>('');
+  const [newCatGdpr, setNewCatGdpr] = useState<GDPRCategory>('ORDINARY_PERSONAL');
   const [selectedText, setSelectedText] = useState<string>('');
   const [selectionContext, setSelectionContext] = useState<{ blockId?: string; start?: number; end?: number } | null>(null);
   const [selectionPos, setSelectionPos] = useState<{ top: number; left: number } | null>(null);
@@ -112,14 +132,27 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
 
   const [customTermType, setCustomTermType] = useState<string>('PERSON');
 
-  const handleManualHighlightClick = (entityType: string = 'PERSON') => {
+  const handleManualHighlightClick = (entityType: string = 'PERSON', gdprCat?: GDPRCategory) => {
     if (!selectedText) return;
-    onAddManualEntity(selectedText, selectionContext?.blockId, entityType, selectionAnnotation);
+    onAddManualEntity(selectedText, selectionContext?.blockId, entityType, selectionAnnotation, gdprCat);
     setSelectedText('');
     setSelectionContext(null);
     setSelectionPos(null);
     setSelectionAnnotation('');
     window.getSelection()?.removeAllRanges();
+  };
+
+  const handleCreateCustomCategory = (applyToSelection: boolean = false) => {
+    if (!newCatName.trim() || !onAddCustomCategory) return;
+    const created = onAddCustomCategory(newCatName.trim(), newCatGdpr);
+    setNewCatName('');
+    setShowNewCatCreator(false);
+    if (created) {
+      setCustomTermType(created.typeKey);
+      if (applyToSelection && selectedText) {
+        handleManualHighlightClick(created.typeKey, created.gdprCategory);
+      }
+    }
   };
 
   const handleAddCustomTermSubmit = (e: React.FormEvent) => {
@@ -157,6 +190,8 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
       isManual: boolean;
       confidence: number;
       isUncertain: boolean;
+      gdprCategory: GDPRCategory;
+      annotation?: string;
     }>();
 
     for (const ent of entities) {
@@ -172,17 +207,34 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
           isActive: ent.is_active,
           isManual: Boolean(ent.is_manual),
           confidence: ent.confidence ?? 1.0,
-          isUncertain: ent.tier ? ent.tier === 'uncertain' : (!ent.is_manual && (ent.confidence !== undefined && ent.confidence < 0.85))
+          isUncertain: ent.tier ? ent.tier === 'uncertain' : (!ent.is_manual && (ent.confidence !== undefined && ent.confidence < 0.85)),
+          gdprCategory: getEntityGDPRCategory(ent),
+          annotation: ent.annotation,
         });
       } else {
         const existing = map.get(key)!;
         existing.ids.push(ent.id);
         existing.count += 1;
         if (ent.is_active) existing.isActive = true;
+        if (!existing.annotation && ent.annotation) existing.annotation = ent.annotation;
       }
     }
     return Array.from(map.values());
   }, [entities]);
+
+  const gdprCounts = React.useMemo(() => {
+    const counts: Record<GDPRCategory, number> = {
+      ORDINARY_PERSONAL: 0,
+      SPECIAL_CATEGORY: 0,
+      CRIMINAL_OFFENCE: 0,
+      CORPORATE_BUSINESS: 0,
+      CUSTOM: 0,
+    };
+    for (const grp of entityGroups) {
+      counts[grp.gdprCategory] = (counts[grp.gdprCategory] || 0) + 1;
+    }
+    return counts;
+  }, [entityGroups]);
 
   const uncertainGroups = entityGroups.filter((g) => g.isUncertain && !resolvedUncertainKeys.has(g.key));
   const unresolvedUncertainCount = uncertainGroups.length;
@@ -225,6 +277,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   };
 
   const filteredGroups = entityGroups.filter((grp) => {
+    if (selectedGdprFilter !== 'ALL' && grp.gdprCategory !== selectedGdprFilter) return false;
     if (selectedTypeFilter !== 'ALL' && grp.type !== selectedTypeFilter) return false;
     if (searchQuery.trim() && !grp.text.toLowerCase().includes(searchQuery.toLowerCase())) return false;
     return true;
@@ -467,10 +520,11 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
             {[
               { type: 'PERSON', label: 'Person' },
               { type: 'ORGANISATION', label: 'Org' },
-              { type: 'HEALTH_DATA', label: 'Health' },
+              { type: 'HEALTH_DATA', label: 'Health (Art 9)' },
+              { type: 'CRIMINAL_DATA', label: 'Criminal (Art 10)' },
               { type: 'OPINION_ALLEGATION', label: 'Opinion' },
-              { type: 'PERSONAL_ATTRIBUTE', label: 'Indirect PI' },
-              { type: 'ACCOUNT_NUMBER', label: 'Account' },
+              { type: 'INDIRECT_IDENTIFIER', label: 'Indirect PI' },
+              { type: 'COMPANY_VALUATION', label: 'Valuation' },
               { type: 'CUSTOM', label: 'Custom' },
             ].map((opt) => (
               <button
@@ -482,7 +536,73 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                 {opt.label}
               </button>
             ))}
+            {customCategories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => handleManualHighlightClick(cat.typeKey, cat.gdprCategory)}
+                className="text-[11px] font-semibold px-2 py-1 rounded-md bg-purple-50 text-purple-800 hover:bg-purple-600 hover:text-white border border-purple-200 transition-colors cursor-pointer"
+                title={`Custom category (${GDPR_CATEGORY_META[cat.gdprCategory].shortLabel})`}
+              >
+                {cat.name}
+              </button>
+            ))}
           </div>
+
+          {onAddCustomCategory && (
+            <div className="pt-1.5 border-t border-slate-100">
+              {!showNewCatCreator ? (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCatCreator(true)}
+                  className="text-[10px] font-semibold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Create custom annotation category</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200">
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      placeholder="Category name (e.g. Privilege)"
+                      className="flex-1 text-[11px] px-2 py-1 rounded border border-slate-300 bg-white focus:outline-none"
+                    />
+                    <select
+                      value={newCatGdpr}
+                      onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
+                      className="text-[10px] px-1.5 py-1 rounded border border-slate-300 bg-white"
+                    >
+                      <option value="ORDINARY_PERSONAL">Personal (Art 4)</option>
+                      <option value="SPECIAL_CATEGORY">Special (Art 9)</option>
+                      <option value="CRIMINAL_OFFENCE">Criminal (Art 10)</option>
+                      <option value="CORPORATE_BUSINESS">Corporate Info</option>
+                      <option value="CUSTOM">Custom</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowNewCatCreator(false)}
+                      className="text-[10px] text-slate-500 hover:text-slate-800 px-1.5 py-0.5 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!newCatName.trim()}
+                      onClick={() => handleCreateCustomCategory(true)}
+                      className="text-[10px] font-semibold bg-purple-600 text-white px-2 py-1 rounded hover:bg-purple-700 disabled:opacity-40 cursor-pointer"
+                    >
+                      Create &amp; Tag
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -540,7 +660,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
           </div>
 
           {/* Quick Add Custom Word/Phrase to Redact */}
-          <div className="p-2.5 border-b border-slate-100 bg-slate-50/50">
+          <div className="p-2.5 border-b border-slate-100 bg-slate-50/50 space-y-2">
             <form onSubmit={handleAddCustomTermSubmit} className="flex items-center space-x-1.5">
               <input
                 type="text"
@@ -552,13 +672,24 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
               <select
                 value={customTermType}
                 onChange={(e) => setCustomTermType(e.target.value)}
-                className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none cursor-pointer flex-shrink-0"
-                title="Select entity type"
+                className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none cursor-pointer flex-shrink-0 max-w-[120px]"
+                title="Select entity or custom category"
               >
                 <option value="PERSON">Person</option>
                 <option value="ORGANISATION">Org</option>
+                <option value="HEALTH_DATA">Health (Art 9)</option>
+                <option value="CRIMINAL_DATA">Criminal (Art 10)</option>
+                <option value="OPINION_ALLEGATION">Opinion</option>
+                <option value="INDIRECT_IDENTIFIER">Indirect PI</option>
+                <option value="COMPANY_REG_NUMBER">Company Reg</option>
+                <option value="COMPANY_VALUATION">Valuation</option>
                 <option value="ACCOUNT_NUMBER">Account</option>
                 <option value="CUSTOM">Custom</option>
+                {customCategories.map((cat) => (
+                  <option key={cat.id} value={cat.typeKey}>
+                    {cat.name}
+                  </option>
+                ))}
               </select>
               <button
                 type="submit"
@@ -569,10 +700,83 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </form>
+
+            {onAddCustomCategory && (
+              <div className="flex items-center justify-between gap-2">
+                {!showNewCatCreator ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowNewCatCreator(true)}
+                    className="text-[10px] font-semibold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>New Custom Category</span>
+                  </button>
+                ) : (
+                  <div className="w-full flex flex-wrap items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-200">
+                    <input
+                      type="text"
+                      value={newCatName}
+                      onChange={(e) => setNewCatName(e.target.value)}
+                      placeholder="Category name..."
+                      className="flex-1 min-w-[100px] text-[11px] px-2 py-1 rounded border border-slate-300 focus:outline-none"
+                    />
+                    <select
+                      value={newCatGdpr}
+                      onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
+                      className="text-[10px] px-1.5 py-1 rounded border border-slate-300 bg-white"
+                    >
+                      <option value="ORDINARY_PERSONAL">Personal</option>
+                      <option value="SPECIAL_CATEGORY">Art 9 Special</option>
+                      <option value="CRIMINAL_OFFENCE">Art 10 Criminal</option>
+                      <option value="CORPORATE_BUSINESS">Corporate</option>
+                      <option value="CUSTOM">Custom</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!newCatName.trim()}
+                      onClick={() => handleCreateCustomCategory(false)}
+                      className="text-[10px] font-semibold bg-purple-600 text-white px-2 py-1 rounded hover:bg-purple-700 disabled:opacity-40 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Type Filter & Search */}
+          {/* GDPR Classification Tier Filter & Search */}
           <div className="p-2 border-b border-slate-100 space-y-1.5">
+            <div className="flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => setSelectedGdprFilter('ALL')}
+                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border cursor-pointer ${
+                  selectedGdprFilter === 'ALL'
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                All Tiers ({entityGroups.length})
+              </button>
+              {(['ORDINARY_PERSONAL', 'SPECIAL_CATEGORY', 'CRIMINAL_OFFENCE', 'CORPORATE_BUSINESS', 'CUSTOM'] as GDPRCategory[])
+                .filter((cat) => gdprCounts[cat] > 0)
+                .map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedGdprFilter(cat)}
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border cursor-pointer ${
+                      selectedGdprFilter === cat
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : `${GDPR_CATEGORY_META[cat].badgeClass} hover:opacity-85`
+                    }`}
+                  >
+                    {GDPR_CATEGORY_META[cat].shortLabel} ({gdprCounts[cat]})
+                  </button>
+                ))}
+            </div>
             <div className="relative">
               <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-2.5" />
               <input
@@ -684,13 +888,25 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center space-x-1.5 text-[10px] font-mono">
-                      <span className="text-slate-500 font-semibold">{grp.type}</span>
+                    <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-mono">
+                      <span className="text-slate-500 font-semibold">{grp.type.replace(/^CUSTOM:/, '')}</span>
                       <span className="text-slate-300">→</span>
                       <span className="text-indigo-600 font-bold bg-indigo-50/60 px-1 rounded">
                         {grp.placeholder}
                       </span>
+                      <span
+                        className={`font-sans text-[9px] font-semibold px-1.5 py-0.2 rounded border ${
+                          GDPR_CATEGORY_META[grp.gdprCategory].badgeClass
+                        }`}
+                      >
+                        {GDPR_CATEGORY_META[grp.gdprCategory].shortLabel}
+                      </span>
                     </div>
+                    {grp.annotation && (
+                      <div className="text-[10px] text-purple-800 italic truncate">
+                        Note: {grp.annotation}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center space-x-1 flex-shrink-0">

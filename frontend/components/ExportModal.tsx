@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Download,
   X,
@@ -8,11 +8,10 @@ import {
   Database,
   Edit3,
   Package,
-  Check,
-  ShieldCheck
+  Loader2
 } from 'lucide-react';
 import { Block, DetectedEntity, LegalNote } from '../lib/types';
-import { compileProtectedDocument, downloadTextFile } from '../lib/restore';
+import { compileProtectedDocument, downloadProcessedDocument, downloadTextFile } from '../lib/restore';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -21,6 +20,7 @@ interface ExportModalProps {
   blocks: Block[];
   entities: DetectedEntity[];
   notes: LegalNote[];
+  includeHidden?: boolean;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -30,12 +30,34 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   blocks,
   entities,
   notes,
+  includeHidden = false,
 }) => {
+  const [redactionMode, setRedactionMode] = useState<'restorable' | 'permanent'>('restorable');
+  const [includeAnnotations, setIncludeAnnotations] = useState<boolean>(true);
+  const [exportingFormat, setExportingFormat] = useState<'docx' | 'pdf' | 'txt' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
-  const handleDownloadRedacted = () => {
-    const text = compileProtectedDocument(blocks, entities, false);
-    downloadTextFile(text, `redacted-${documentName}.txt`);
+  const handleDownloadFormatted = async (format: 'docx' | 'pdf' | 'txt') => {
+    setExportError(null);
+    setExportingFormat(format);
+    try {
+      await downloadProcessedDocument({
+        filename: documentName,
+        format,
+        redactionMode,
+        includeHidden,
+        includeAnnotations,
+        blocks,
+        entities,
+        notes,
+      });
+    } catch (err: any) {
+      setExportError(err.message || 'Failed to export document.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const handleDownloadEntitiesCSV = () => {
@@ -113,26 +135,81 @@ ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at
 
         {/* Export Options Cards */}
         <div className="space-y-2.5">
-          {/* 1. Redacted Document */}
-          <div className="flex items-center justify-between p-3.5 rounded-xl border border-[#e9e9e7] hover:border-[#37352f] transition-all bg-[#f7f7f5]/40">
-            <div className="flex items-center space-x-3 truncate">
-              <FileText className="w-5 h-5 text-indigo-600 flex-shrink-0" />
-              <div className="truncate">
-                <div className="font-semibold text-xs text-[#37352f] truncate">
-                  Redacted Document (.txt)
-                </div>
-                <div className="text-[11px] text-[#787774] truncate">
-                  All sensitive PII replaced with typed placeholders [TYPE N]
+          {/* 1. Processed / Redacted Document (.docx, .pdf, .txt) */}
+          <div className="p-3.5 rounded-xl border border-[#e9e9e7] bg-[#f7f7f5]/40 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center space-x-3 min-w-0">
+                <FileText className="w-5 h-5 text-indigo-600 flex-shrink-0" />
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-[#37352f]">
+                    Processed Document (.docx, .pdf, .txt)
+                  </div>
+                  <div className="text-[11px] text-[#787774]">
+                    Preserves active redactions &amp; saved annotations
+                  </div>
                 </div>
               </div>
             </div>
 
-            <button
-              onClick={handleDownloadRedacted}
-              className="px-3 py-1.5 bg-white border border-[#e9e9e7] hover:bg-[#efefed] text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer flex-shrink-0 ml-3"
-            >
-              Download
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#e9e9e7]/70 text-[11px]">
+              <div className="flex items-center gap-1 bg-white border border-[#e9e9e7] rounded-lg p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setRedactionMode('restorable')}
+                  className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    redactionMode === 'restorable'
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-[#787774] hover:text-[#37352f]'
+                  }`}
+                >
+                  Restorable [TYPE N]
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRedactionMode('permanent')}
+                  className={`px-2 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                    redactionMode === 'permanent'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-[#787774] hover:text-[#37352f]'
+                  }`}
+                >
+                  Permanent ████
+                </button>
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 text-[#37352f] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeAnnotations}
+                  onChange={(e) => setIncludeAnnotations(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                />
+                <span>Include annotations ({notes.length})</span>
+              </label>
+            </div>
+
+            {exportError && (
+              <p className="text-[11px] text-rose-600 font-medium">{exportError}</p>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              {(['docx', 'pdf', 'txt'] as const).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  disabled={exportingFormat !== null}
+                  onClick={() => handleDownloadFormatted(fmt)}
+                  className="px-3 py-2 bg-white border border-[#e9e9e7] hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-semibold rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {exportingFormat === fmt ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 text-indigo-600" />
+                  )}
+                  <span>.{fmt.toUpperCase()}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* 2. PII Database CSV */}

@@ -17,7 +17,8 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
-import { Block, DetectedEntity, SelfPromptAction, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
+import { Block, DetectedEntity, PracticeArea, PromptCategory, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
+import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
 import { compileProtectedDocument, downloadTextFile, restoreProtectedText } from '../lib/restore';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
@@ -67,52 +68,21 @@ interface AILegalStudioProps {
   blocks: Block[];
   entities: DetectedEntity[];
   includeHidden: boolean;
-  onExecutePrompt: (tier: AITier, prompt: string, backendName?: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
+  practiceArea?: PracticeArea;
+  detectedPracticeArea?: PracticeArea;
+  onPracticeAreaChange?: (area: PracticeArea) => void;
+  onExecutePrompt: (tier: AITier, prompt: string, backendName?: string, practiceArea?: PracticeArea) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: any) => void;
   isLoading: boolean;
 }
-
-const ENABLE_PHASE2_EXTENDED_TASKS = process.env.NEXT_PUBLIC_ENABLE_PHASE2_TASKS === 'true';
-
-const ALL_SELF_PROMPTS: SelfPromptAction[] = [
-  {
-    id: 'summary',
-    title: 'Executive Legal Summary',
-    badge: 'Summary',
-    description: 'Summarise parties, core issues, and next steps.',
-    prompt: 'Provide a structured executive legal summary of this matter: 1. Parties and context, 2. Core issues, 3. Key obligations or claims, 4. Immediate next steps.'
-  },
-  {
-    id: 'risks',
-    title: 'Risk & Liability Analysis',
-    badge: 'Risk',
-    description: 'Analyze legal risks, exposures, and regulatory issues.',
-    prompt: 'Perform a comprehensive legal risk and liability assessment on this document: 1. Financial exposure, 2. Breach and enforcement risks, 3. Regulatory or SRA compliance obligations.'
-  },
-  {
-    id: 'obligations',
-    title: 'Obligations & Deadlines',
-    badge: 'Deadlines',
-    description: 'Extract all action items, conditions, and timetable.',
-    prompt: 'Extract all legal obligations, conditions precedent, undertakings, and procedural deadlines from this document into a clear Markdown table with responsible parties and due dates.'
-  },
-  {
-    id: 'advice_memo',
-    title: 'Draft Client Advice Memo',
-    badge: 'Drafting',
-    description: 'Draft a formal advice memorandum for the client.',
-    prompt: 'Draft a formal, privileged Client Legal Advice Memorandum based on this document. Outline executive recommendations, legal strengths, tactical posture, and proposed next actions.'
-  },
-];
-
-const SELF_PROMPTS: SelfPromptAction[] = ENABLE_PHASE2_EXTENDED_TASKS
-  ? ALL_SELF_PROMPTS
-  : ALL_SELF_PROMPTS.filter((p) => p.id === 'summary');
 
 export const AILegalStudio: React.FC<AILegalStudioProps> = ({
   blocks,
   entities,
   includeHidden,
+  practiceArea = 'general',
+  detectedPracticeArea = 'general',
+  onPracticeAreaChange,
   onExecutePrompt,
   onAddToNotes,
   isLoading,
@@ -121,10 +91,18 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
   const [aiOptions, setAiOptions] = useState<AIOptionInfo[]>(DEFAULT_OPTIONS);
   const [allowSelection, setAllowSelection] = useState<boolean>(true);
   const [customPrompt, setCustomPrompt] = useState<string>('');
+  const [selectedPresetTitle, setSelectedPresetTitle] = useState<string | undefined>(undefined);
+  const [selectedCategory, setSelectedCategory] = useState<'All' | PromptCategory>('All');
   const [chatHistory, setChatHistory] = useState<AIChatMessage[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showRedactedDoc, setShowRedactedDoc] = useState<boolean>(true);
   const [outputViewMode, setOutputViewMode] = useState<Record<string, 'restored' | 'raw' | 'side_by_side'>>({});
+  const promptInputRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const allPrompts = getLegalPromptPresets({ practiceArea });
+  const visiblePresets = selectedCategory === 'All'
+    ? allPrompts
+    : allPrompts.filter((p) => p.category === selectedCategory);
 
   useEffect(() => {
     let active = true;
@@ -166,7 +144,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
     setChatHistory((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(selectedOption.tier, promptText, selectedOption.backend_name);
+      const res = await onExecutePrompt(selectedOption.tier, promptText, selectedOption.backend_name, practiceArea);
       const summaryText = typeof res === 'string' ? res : res.summary;
       const inboundWarnings = typeof res === 'object' ? (res.inbound_warnings || []) : [];
       const displayLocation = typeof res === 'object' ? res.display_location : undefined;
@@ -197,8 +175,10 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
     e.preventDefault();
     if (!customPrompt.trim() || isLoading || !selectedOption?.enabled) return;
     const text = customPrompt.trim();
+    const title = selectedPresetTitle;
     setCustomPrompt('');
-    await runPrompt(text);
+    setSelectedPresetTitle(undefined);
+    await runPrompt(text, title);
   };
 
   const handleCopy = (text: string, id: string) => {
@@ -354,43 +334,111 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
         <div className={`${showRedactedDoc ? 'lg:col-span-7' : ''} space-y-4`}>
           {/* Prompt Input at the Top */}
           <form onSubmit={handleCustomSubmit} className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold text-slate-800">
-                Ask a question about this redacted document
-              </label>
-              <div className="flex items-center gap-1.5">
-                {SELF_PROMPTS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={isLoading || !selectedOption?.enabled}
-                    onClick={() => runPrompt(item.prompt, item.title)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer disabled:opacity-40"
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-xs font-bold text-slate-800">
+                  Everyday Legal Presets &amp; Custom Prompt
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={practiceArea}
+                    onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
+                    aria-label="Practice area lens"
+                    className="text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-2 py-0.5 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                   >
-                    <Sparkles className="w-3 h-3 text-indigo-600" />
-                    <span>{item.title}</span>
+                    {PRACTICE_AREAS.map((area) => (
+                      <option key={area.id} value={area.id}>
+                        {area.label}{area.id === detectedPracticeArea && area.id !== 'general' ? ' (Auto)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {(['All', ...PROMPT_CATEGORIES] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                      selectedCategory === cat
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cat}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+              {visiblePresets.map((item) => {
+                const isPreviewed = customPrompt === item.prompt;
+                const isContextual = item.source === 'contextual';
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={isLoading || !hasEnabledProvider}
+                    onClick={() => {
+                      setCustomPrompt(item.prompt);
+                      setSelectedPresetTitle(item.title);
+                      promptInputRef.current?.focus();
+                    }}
+                    title="Click to preview and edit prompt before sending"
+                    className={`text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed min-w-0 ${
+                      isPreviewed
+                        ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-600'
+                        : isContextual
+                        ? 'border-amber-200 bg-amber-50/40 hover:bg-amber-50 hover:border-amber-300'
+                        : 'border-indigo-200/80 bg-indigo-50/40 hover:bg-indigo-50 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Sparkles className={`w-3 h-3 shrink-0 ${isContextual ? 'text-amber-600' : 'text-indigo-600'}`} />
+                        <span className="text-[11px] font-semibold text-indigo-950 truncate">{item.title}</span>
+                      </div>
+                      {isContextual && (
+                        <span className="text-[9px] font-semibold uppercase tracking-wide bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded shrink-0">
+                          Suggested
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-slate-600 truncate mt-0.5">{item.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-end gap-2">
+              <textarea
+                ref={promptInputRef}
+                rows={3}
                 value={customPrompt}
-                onChange={(e) => setCustomPrompt(e.target.value)}
+                onChange={(e) => {
+                  setCustomPrompt(e.target.value);
+                  if (selectedPresetTitle) setSelectedPresetTitle(undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleCustomSubmit(e);
+                  }
+                }}
                 disabled={isLoading || !hasEnabledProvider}
                 placeholder={
                   hasEnabledProvider
-                    ? 'e.g. Summarise what [PERSON 1] is claiming against [ORG 1] and any key deadlines...'
+                    ? 'Click any preset above to preview it here, or type your own question (Enter to send, Shift+Enter for newline)...'
                     : 'No AI provider enabled — add OPENAI_API_KEY or GEMINI_API_KEY in backend/.env'
                 }
-                className="flex-1 text-xs px-3.5 py-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 bg-slate-50/50"
+                className="flex-1 text-xs px-3.5 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 bg-slate-50/50 resize-y min-h-[72px]"
               />
               <button
                 type="submit"
                 disabled={!customPrompt.trim() || isLoading || !selectedOption?.enabled}
-                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 h-[38px]"
               >
                 {isLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 <span>{isLoading ? 'Sending...' : 'Ask AI'}</span>
@@ -411,7 +459,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
           {/* Conversation Stream */}
           {chatHistory.length === 0 && !isLoading ? (
             <div className="bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-xs text-slate-500">
-              Ask a question above or click <strong>Executive Legal Summary</strong> to analyse the redacted document using{' '}
+              Select a legal task preset or ask a custom question above to analyse the redacted document using{' '}
               <strong>{selectedOption?.label}</strong>.
             </div>
           ) : (

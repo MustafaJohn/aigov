@@ -1,4 +1,60 @@
-import { Block, DetectedEntity } from './types';
+import { Block, DetectedEntity, GDPRCategory, LegalNote } from './types';
+
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+
+export const GDPR_CATEGORY_META: Record<
+  GDPRCategory,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  ORDINARY_PERSONAL: {
+    label: 'Ordinary Personal Data (Art 4(1))',
+    shortLabel: 'Personal Data',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  SPECIAL_CATEGORY: {
+    label: 'Special Category Data (Art 9)',
+    shortLabel: 'Art 9 Special',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
+  },
+  CRIMINAL_OFFENCE: {
+    label: 'Criminal Offence Data (Art 10)',
+    shortLabel: 'Art 10 Criminal',
+    badgeClass: 'bg-red-100 text-red-900 border-red-300',
+  },
+  CORPORATE_BUSINESS: {
+    label: 'Corporate & Business Info',
+    shortLabel: 'Corporate Info',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+  },
+  CUSTOM: {
+    label: 'Custom Annotation',
+    shortLabel: 'Custom',
+    badgeClass: 'bg-purple-50 text-purple-800 border-purple-200',
+  },
+};
+
+export function inferGDPRCategory(entityType: string): GDPRCategory {
+  const t = (entityType || '').toUpperCase();
+  if (t === 'HEALTH_DATA' || t === 'BIOMETRIC_GENETIC' || t === 'SPECIAL_CATEGORY') {
+    return 'SPECIAL_CATEGORY';
+  }
+  if (t === 'CRIMINAL_DATA') return 'CRIMINAL_OFFENCE';
+  if (
+    t === 'ORGANISATION' ||
+    t === 'ORGANIZATION' ||
+    t === 'COMPANY_REG_NUMBER' ||
+    t === 'COMPANY_VALUATION' ||
+    t === 'BUSINESS_INFO'
+  ) {
+    return 'CORPORATE_BUSINESS';
+  }
+  if (t === 'CUSTOM' || t.startsWith('CUSTOM:')) return 'CUSTOM';
+  return 'ORDINARY_PERSONAL';
+}
+
+export function getEntityGDPRCategory(ent: Pick<DetectedEntity, 'type' | 'gdpr_category'>): GDPRCategory {
+  return ent.gdpr_category || inferGDPRCategory(ent.type);
+}
 
 export interface RestoreResult {
   restoredText: string;
@@ -59,7 +115,7 @@ export function generateTypedPlaceholder(
   entityType: string = 'PERSON',
   existingEntities: DetectedEntity[] = []
 ): string {
-  let prefix = entityType.replace(/_/g, ' ').toUpperCase();
+  let prefix = entityType.replace(/^CUSTOM:/i, '').replace(/_/g, ' ').trim().toUpperCase();
   if (prefix === 'ORGANISATION' || prefix === 'ORGANIZATION') prefix = 'ORG';
   else if (prefix === 'ACCOUNT NUMBER') prefix = 'ACCOUNT';
   else if (prefix === 'MONETARY AMOUNT') prefix = 'AMOUNT';
@@ -72,7 +128,11 @@ export function generateTypedPlaceholder(
   else if (prefix === 'REFERENCE' || prefix === 'REF') prefix = 'REF';
   else if (prefix === 'HEALTH DATA') prefix = 'HEALTH';
   else if (prefix === 'OPINION ALLEGATION') prefix = 'OPINION';
+  else if (prefix === 'INDIRECT IDENTIFIER') prefix = 'INDIRECT ID';
   else if (prefix === 'PERSONAL ATTRIBUTE') prefix = 'ATTRIBUTE';
+  else if (prefix === 'COMPANY REG NUMBER') prefix = 'COMPANY REG';
+  else if (prefix === 'COMPANY VALUATION') prefix = 'VALUATION';
+  else if (prefix === 'BUSINESS INFO') prefix = 'BUSINESS INFO';
   else if (prefix === 'SPECIAL CATEGORY') prefix = 'SPECIAL CATEGORY';
   else if (prefix === 'CRIMINAL DATA') prefix = 'CRIMINAL';
   else if (prefix === 'BIOMETRIC GENETIC') prefix = 'BIOMETRIC';
@@ -159,6 +219,57 @@ export function downloadTextFile(content: string, filename: string) {
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Exports the processed document in .docx, .pdf, or .txt via the backend exporter,
+ * preserving active redactions and lawyer annotations/notes.
+ */
+export async function downloadProcessedDocument(params: {
+  filename: string;
+  format: 'docx' | 'pdf' | 'txt';
+  redactionMode: 'restorable' | 'permanent';
+  includeHidden?: boolean;
+  includeAnnotations?: boolean;
+  blocks: Block[];
+  entities: DetectedEntity[];
+  notes?: LegalNote[];
+}) {
+  const res = await fetch(`${BACKEND_URL}/api/documents/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      filename: params.filename || 'document',
+      format: params.format,
+      redaction_mode: params.redactionMode,
+      include_hidden: params.includeHidden ?? false,
+      include_annotations: params.includeAnnotations ?? true,
+      blocks: params.blocks,
+      entities: params.entities,
+      notes: (params.notes || []).map((n) => ({
+        title: n.title,
+        content: n.content,
+        category: n.category || 'General',
+        created_at: n.created_at || '',
+      })),
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Export failed (${res.status})`);
+  }
+
+  const blob = await res.blob();
+  const baseName = (params.filename || 'document').replace(/\.[^/.]+$/, '');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `redacted-${baseName}.${params.format}`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
