@@ -22,23 +22,20 @@ A safe-AI legal gateway enabling solicitors and law firms to use AI tools on cli
 
 ## Quick Start
 
-### 1. Start the Python Backend
+From the repo root (macOS / Linux):
 
 ```bash
-cd backend
-# Virtual environment is already created in backend/venv
-.\venv\Scripts\activate
-uvicorn app.main:app --reload --port 8000
+make setup     # once: backend venv + deps + spaCy model, frontend npm install, backend/.env
+make dev-api   # backend at http://localhost:8000 (Swagger docs at /docs)
+make dev-web   # frontend at http://localhost:3000 (in a second terminal)
+make test      # backend tests + detection/ingestion evals
 ```
-Backend runs at `http://localhost:8000`. Swagger API docs are at `http://localhost:8000/docs`.
 
-### 2. Start the TypeScript Frontend
+On Windows without `make`: create `backend\venv`, `pip install -r backend\requirements-dev.txt`,
+then `uvicorn app.main:app --reload --port 8000` from `backend\` and `npm run dev` from `frontend\`.
 
-```bash
-cd frontend
-npm run dev
-```
-Frontend runs at `http://localhost:3000`.
+Working with Claude Code: project rules and commands live in `CLAUDE.md`; start each piece of work
+in a fresh session with `/start-task` and close it with `/finish-task`.
 
 ---
 

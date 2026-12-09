@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make test)",
+      "Bash(make check)",
+      "Bash(make lint)",
+      "Bash(make typecheck)",
+      "Bash(backend/venv/bin/python -m pytest:*)",
+      "Bash(backend/venv/bin/python tests/:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(npm run lint:*)",
+      "Bash(npx tsc --noEmit:*)"
+    ],
+    "deny": [
+      "Read(./backend/.env)",
+      "Read(./backend/.env.*)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(cat backend/.env*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}

@@ -4,6 +4,23 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - Server-side outbound guard blocks by default; Claude Code project setup (Rishi)
+- **Decision:** `/api/llm/summarize` now blocks a request whenever the outbound guard finds client data still visible, unless an operator explicitly sets `ENABLE_OUTBOUND_GUARD=false`. Added shared project instructions and tooling so each task can run in its own short Claude Code session.
+- **Reason:** Blocking was opt-in (`ENABLE_OUTBOUND_GUARD` defaulted to false and was missing from `.env.example`), so a direct API call with a client's name in the instruction reached the AI even though the UI gate would have stopped it. That contradicted the fail-closed, Privacy by Design principle. Separately, project rules lived in a gitignored file and in long chat histories, so every new session had to be re-briefed.
+- **Key Changes:**
+  - `backend/app/main.py`: guard flag defaults to on; any value other than `false` keeps blocking.
+  - `CLAUDE.md`, `backend/CLAUDE.md`, `frontend/CLAUDE.md` (new): privacy rules, commands, code map, definition of done, known issues.
+  - `.claude/settings.json` (new): allows test/lint commands, denies reading `.env` files. `.claude/skills/start-task` and `finish-task` (new): `/start-task` and `/finish-task` commands.
+  - `Makefile` (new): `setup`, `dev-api`, `dev-web`, `test`, `eval`, `lint`, `typecheck`, `check`. Prefers Python 3.12 (spaCy has no wheels for 3.14 yet).
+  - `backend/requirements-dev.txt` (new): adds pytest. `.github/workflows/ci.yml` (new): backend tests with Tesseract, frontend lint, non-blocking typecheck.
+  - `README.md`: macOS quick start via `make`; `.gitignore`: `.DS_Store`, local Claude files, `.pytest_cache`.
+- **Verification:**
+  - `pytest tests --ignore=tests/test_live_backends.py`: 211 passed (previously 2 failures in `test_summarize_endpoint.py` without the flag set). With `ENABLE_OUTBOUND_GUARD=false` those 2 blocking tests fail, confirming the opt-out still works.
+  - `tests/eval.py`: passed. `tests/eval_ingestion.py`: 42/56 locally, the 14 failures are OCR checks on a machine without Tesseract (scans correctly blocked).
+  - Frontend lint/typecheck not run (Node not installed on this machine).
+
+---
+
 ## [2026-12-08] - Private model tier made DeepSeek-ready, visible but switched off (Rishi)
 - **Decision:** Amaan's `cloud-deepseek` and `private-gpu-deepseek` backends are prepared for a DeepSeek model, but stay visible and **disabled** until `CLOUD_DEEPSEEK_ENABLED=true` is set. Nothing is deployed to any cloud yet; the choice between managed in-region (AWS Bedrock London / Azure UK South) and dedicated GPUs is recorded in `docs/private-llm-deployment.md` for the team to decide.
 - **Reason:** The tier, the options endpoint and the greyed-out card already existed, so the new work is making it safe to turn on later: a model that prints its reasoning must not leak that scratch work into the answer, DeepSeek's own China-hosted API must never be reachable as "private", and a configured endpoint must not be selectable until someone approves it.
