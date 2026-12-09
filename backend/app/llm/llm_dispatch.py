@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
@@ -26,6 +27,32 @@ class DispatchError(Exception):
     """Fail-closed dispatch error. Never includes secrets or client text."""
 
 
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def strip_reasoning(text: str) -> str:
+    """
+    Remove a reasoning model's visible chain of thought, keeping only the answer.
+
+    DeepSeek-style models can emit their reasoning inline as <think>...</think>. That is scratch work, not
+    the answer: it must not reach the lawyer or be treated as the response. Three shapes are handled:
+      1. complete <think>...</think> blocks anywhere: removed;
+      2. an opening <think> that never closes (the model ran out of tokens while thinking): everything from
+         the tag on is dropped, so a half-finished thought is never shown as an answer;
+      3. a lone closing </think> (some chat templates pre-fill the opening tag): the reasoning before it goes.
+    """
+    out = _THINK_BLOCK.sub("", text)
+    low = out.lower()
+    open_at = low.find("<think>")
+    if open_at != -1:
+        out = out[:open_at]
+        low = out.lower()
+    close_at = low.rfind("</think>")
+    if close_at != -1:
+        out = out[close_at + len("</think>"):]
+    return out.strip()
+
+
 @dataclass(frozen=True)
 class BackendConfig:
     name: str
@@ -41,6 +68,8 @@ class BackendConfig:
     display_location: str
     enabled: bool
     label: str = ""
+    strip_reasoning: bool = True     # drop <think>...</think> from the answer (reasoning models)
+    status_note: str = ""            # why a disabled backend is disabled, shown in the UI; empty when enabled
 
 
 @dataclass
@@ -132,8 +161,14 @@ class Backend:
                 parts: List[str] = []
                 async for piece in self.stream(system_prompt, user_prompt):
                     parts.append(piece)
+                text = "".join(parts)
+                if self.cfg.strip_reasoning:
+                    text = strip_reasoning(text)
+                if not text.strip():
+                    # nothing usable came back (empty, or only reasoning that was cut off): fail closed
+                    raise DispatchError(f"Backend '{self.cfg.name}' returned no answer.")
                 return DispatchResult(
-                    text="".join(parts),
+                    text=text,
                     backend_name=self.cfg.name,
                     model=self.cfg.model,
                     region=self.cfg.region,
@@ -142,6 +177,8 @@ class Backend:
                     completion_tokens=self.last_usage["completion_tokens"],
                     total_tokens=self.last_usage["total_tokens"],
                 )
+            except DispatchError:
+                raise
             except Exception as exc:
                 last_exc = exc
                 status = getattr(exc, "status_code", None)
@@ -229,11 +266,26 @@ class Dispatcher:
         api_key = os.getenv(api_key_env, "").strip() if api_key_env else ""
 
         # Empty base_url explicitly means unconfigured (unavailable), not a startup crash.
-        enabled = bool(base_url)
+        # An optional kill switch (enabled_env) keeps a fully configured backend OFF until someone sets it to
+        # "true", so an endpoint can be provisioned and tested without lawyers being able to select it.
+        enabled_env = entry.get("enabled_env", "")
+        switched_off = bool(enabled_env) and os.getenv(enabled_env, "").strip().lower() != "true"
+        enabled = bool(base_url) and not switched_off
         if tier == "standard" and not api_key:
             enabled = False
 
-        if tier == "private" and enabled:
+        status_note = ""
+        if not enabled:
+            if not base_url:
+                status_note = entry.get("status_note") or "Not yet provisioned."
+            elif switched_off:
+                status_note = entry.get("status_note_off") or "Installed but switched off until approved."
+            else:
+                status_note = "Not configured."
+
+        # Validate the host whenever one is set, even while switched off, so a bad address is caught at
+        # startup and not on the day the switch is flipped.
+        if tier == "private" and base_url:
             host = (urlparse(base_url).hostname or "").lower()
             if not host or host in disallowed_hosts:
                 raise RuntimeError(
@@ -266,6 +318,8 @@ class Dispatcher:
             display_location=entry.get("display_location", tier),
             enabled=enabled,
             label=entry.get("label", default_label),
+            strip_reasoning=bool(entry.get("strip_reasoning", True)),
+            status_note=status_note,
         )
 
     def for_tier(self, tier: str, backend_name: Optional[str] = None) -> Backend:
@@ -303,6 +357,7 @@ class Dispatcher:
                     privacy_label=b.cfg.privacy_label,
                     region=b.cfg.region,
                     display_location=b.cfg.display_location,
+                    status_note=None if b.cfg.enabled else (b.cfg.status_note or None),
                 )
             )
         return AIOptionsResponse(allow_client_tier_selection=allow_client, options=opts)
