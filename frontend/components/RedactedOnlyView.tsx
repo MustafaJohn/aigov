@@ -11,14 +11,17 @@ import {
   ArrowRight,
   ArrowLeft,
   Lock,
-  Sparkles
+  Sparkles,
+  Loader2
 } from 'lucide-react';
-import { Block, DetectedEntity } from '../lib/types';
-import { compileProtectedDocument, generateProtectedBlockText, downloadTextFile } from '../lib/restore';
+import { Block, DetectedEntity, LegalNote } from '../lib/types';
+import { compileProtectedDocument, downloadProcessedDocument, generateProtectedBlockText } from '../lib/restore';
 
 interface RedactedOnlyViewProps {
   blocks: Block[];
   entities: DetectedEntity[];
+  notes?: LegalNote[];
+  includeHidden?: boolean;
   documentName?: string;
   onProceedToAI?: () => void;
   onBackToReview?: () => void;
@@ -29,6 +32,8 @@ interface RedactedOnlyViewProps {
 export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
   blocks,
   entities,
+  notes = [],
+  includeHidden = false,
   documentName = 'document',
   onProceedToAI,
   onBackToReview,
@@ -37,6 +42,7 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
 }) => {
   const [copied, setCopied] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'clean' | 'comparison'>('clean');
+  const [exportingFormat, setExportingFormat] = useState<'docx' | 'pdf' | 'txt' | null>(null);
 
   const redactedText = compileProtectedDocument(blocks, entities, false);
   const activeCount = entities.filter((e) => e.is_active).length;
@@ -48,8 +54,22 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownload = () => {
-    downloadTextFile(redactedText, `redacted-${documentName}.txt`);
+  const handleDownloadFormat = async (format: 'docx' | 'pdf' | 'txt') => {
+    setExportingFormat(format);
+    try {
+      await downloadProcessedDocument({
+        filename: documentName,
+        format,
+        redactionMode: 'restorable',
+        includeHidden,
+        includeAnnotations: true,
+        blocks,
+        entities,
+        notes,
+      });
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const renderHighlightedProtectedText = (text: string) => {
@@ -59,10 +79,12 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
       if (placeholderRegex.test(part)) {
         const upper = part.toUpperCase();
         let colorClasses = 'bg-slate-100 text-slate-800 border-slate-300';
-        if (upper.includes('PERSON')) {
+        if (upper.includes('PERSON') || upper.includes('INDIRECT') || upper.includes('ATTRIBUTE')) {
           colorClasses = 'bg-amber-100/90 text-amber-900 border-amber-300';
-        } else if (upper.includes('ORG') || upper.includes('COMPANY')) {
+        } else if (upper.includes('ORG') || upper.includes('COMPANY') || upper.includes('VALUATION') || upper.includes('BUSINESS')) {
           colorClasses = 'bg-sky-100/90 text-sky-900 border-sky-300';
+        } else if (upper.includes('HEALTH') || upper.includes('CRIMINAL') || upper.includes('SPECIAL') || upper.includes('BIOMETRIC') || upper.includes('OPINION')) {
+          colorClasses = 'bg-rose-100/90 text-rose-900 border-rose-300';
         } else if (upper.includes('CARD') || upper.includes('ACCOUNT') || upper.includes('IBAN')) {
           colorClasses = 'bg-rose-100/90 text-rose-900 border-rose-300';
         } else if (upper.includes('REF') || upper.includes('CLAIM') || upper.includes('MATTER') || upper.includes('IHS') || upper.includes('UTR')) {
@@ -193,14 +215,27 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
             <span>{copied ? 'Copied' : 'Copy Text'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Download .txt</span>
-          </button>
+          <div className="flex items-center rounded-lg border border-slate-200 overflow-hidden bg-white">
+            {(['docx', 'pdf', 'txt'] as const).map((fmt, idx) => (
+              <button
+                key={fmt}
+                type="button"
+                disabled={exportingFormat !== null}
+                onClick={() => handleDownloadFormat(fmt)}
+                title={`Download redacted document with annotations as .${fmt}`}
+                className={`flex items-center space-x-1 px-2.5 py-1.5 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                  idx > 0 ? 'border-l border-slate-200' : ''
+                }`}
+              >
+                {exportingFormat === fmt ? (
+                  <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />
+                ) : (
+                  <Download className="w-3 h-3 text-slate-500" />
+                )}
+                <span>.{fmt}</span>
+              </button>
+            ))}
+          </div>
 
           {onProceedToAI && (
             <button
@@ -332,19 +367,27 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
           )}
 
           {onProceedToAI && (
-            <button
-              type="button"
-              onClick={onProceedToAI}
-              disabled={aiLocked}
-              className={`flex items-center space-x-1.5 text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-colors cursor-pointer ${
-                aiLocked
-                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-              }`}
-            >
-              <span>Proceed to AI Legal Studio</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {aiLocked && gateReason && (
+                <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
+                  {gateReason}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={onProceedToAI}
+                disabled={aiLocked}
+                className={`flex items-center space-x-1.5 text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-colors cursor-pointer ${
+                  aiLocked
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
+              >
+                {aiLocked ? <Lock className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>Proceed to AI Legal Studio</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
         </div>
       </div>

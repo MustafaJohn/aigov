@@ -12,11 +12,12 @@ import {
   ShieldAlert,
   ArrowUpDown
 } from 'lucide-react';
-import { DetectedEntity } from '../lib/types';
-import { downloadTextFile } from '../lib/restore';
+import { CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
+import { downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
 
 interface EntityDatabaseTableProps {
   entities: DetectedEntity[];
+  customCategories?: CustomAnnotationCategory[];
   onToggleEntity: (entityId: string) => void;
   onRemoveEntity: (entityId: string) => void;
   onAddManualEntity: (text: string, blockId?: string, entityType?: string) => void;
@@ -24,18 +25,21 @@ interface EntityDatabaseTableProps {
 
 export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
   entities,
+  customCategories = [],
   onToggleEntity,
   onRemoveEntity,
   onAddManualEntity,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedType, setSelectedType] = useState<string>('ALL');
+  const [selectedGdpr, setSelectedGdpr] = useState<'ALL' | GDPRCategory>('ALL');
   const [newTerm, setNewTerm] = useState<string>('');
   const [newTermType, setNewTermType] = useState<string>('PERSON');
 
   const types = Array.from(new Set(entities.map((e) => e.type)));
 
   const filtered = entities.filter((ent) => {
+    if (selectedGdpr !== 'ALL' && getEntityGDPRCategory(ent) !== selectedGdpr) return false;
     if (selectedType !== 'ALL' && ent.type !== selectedType) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -56,11 +60,12 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['Entity ID', 'Original Text', 'Type', 'Placeholder Token', 'Status', 'Origin'];
+    const headers = ['Entity ID', 'Original Text', 'Type', 'GDPR Classification', 'Placeholder Token', 'Status', 'Origin'];
     const rows = entities.map((e) => [
       e.id,
       `"${e.text.replace(/"/g, '""')}"`,
       e.type,
+      GDPR_CATEGORY_META[getEntityGDPRCategory(e)].shortLabel,
       e.placeholder,
       e.is_active ? 'Active' : 'Unhighlighted',
       e.is_manual ? 'Manual' : 'Auto',
@@ -85,6 +90,20 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
               className="w-full text-xs pl-8 pr-3 py-1.5 rounded-lg border border-[#e9e9e7] focus:outline-none focus:ring-1 focus:ring-[#37352f] bg-white"
             />
           </div>
+
+          {/* GDPR Tier Filter */}
+          <select
+            value={selectedGdpr}
+            onChange={(e) => setSelectedGdpr(e.target.value as 'ALL' | GDPRCategory)}
+            className="text-xs px-2.5 py-1.5 rounded-lg border border-[#e9e9e7] bg-white text-[#37352f] focus:outline-none"
+          >
+            <option value="ALL">All GDPR Tiers</option>
+            <option value="ORDINARY_PERSONAL">Personal Data (Art 4)</option>
+            <option value="SPECIAL_CATEGORY">Special Category (Art 9)</option>
+            <option value="CRIMINAL_OFFENCE">Criminal Offence (Art 10)</option>
+            <option value="CORPORATE_BUSINESS">Corporate / Business</option>
+            <option value="CUSTOM">Custom Annotation</option>
+          </select>
 
           {/* Type Filter */}
           <select
@@ -120,6 +139,11 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
               <option value="ORGANISATION">Org</option>
               <option value="ACCOUNT_NUMBER">Account</option>
               <option value="CUSTOM">Custom</option>
+              {customCategories.map((cat) => (
+                <option key={cat.id} value={cat.typeKey}>
+                  {cat.name}
+                </option>
+              ))}
             </select>
             <button
               type="submit"
@@ -187,10 +211,17 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                       {ent.text}
                     </td>
 
-                    {/* Type Tag */}
-                    <td className="py-2 px-3">
+                    {/* Type & GDPR Tier Tag */}
+                    <td className="py-2 px-3 space-x-1">
                       <span className="inline-block text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                        {ent.type}
+                        {ent.type.replace(/^CUSTOM:/, '')}
+                      </span>
+                      <span
+                        className={`inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          GDPR_CATEGORY_META[getEntityGDPRCategory(ent)].badgeClass
+                        }`}
+                      >
+                        {GDPR_CATEGORY_META[getEntityGDPRCategory(ent)].shortLabel}
                       </span>
                     </td>
 

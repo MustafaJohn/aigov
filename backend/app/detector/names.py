@@ -181,14 +181,17 @@ def is_strong_form(form: str, entity_text: str, context: str = "") -> bool:
 def name_occurrences(text: str, form: str) -> Iterable[re.Match]:
     """
     Occurrences of a name form on word boundaries, in its own case or in ALL CAPITALS.
-    Lower-case prose never matches ('rose', 'grant', 'will'), capitalised headings always do
-    ('BETWEEN: JOHN ALDRIDGE').
+    Multi-word full names (e.g. 'Arther Bell' / 'arther bell') also match case-insensitively
+    when not composed solely of ordinary dictionary words. Lower-case single ordinary words
+    never match ('rose', 'grant', 'will'), capitalised headings always do ('BETWEEN: JOHN ALDRIDGE').
     """
     form = form.strip()
     if len(form) < 2:
         return
+    tokens = [t.strip(".,'’") for t in form.split() if t.strip(".,'’")]
+    multi_word_name = len(tokens) >= 2 and not all(t.lower() in ORDINARY_NAME_WORDS for t in tokens)
     for m in re.finditer(rf"(?<!\w){re.escape(form)}(?!\w)", text, re.IGNORECASE):
-        if m.group() == form or m.group().isupper():
+        if m.group() == form or m.group().isupper() or multi_word_name:
             yield m
 
 
