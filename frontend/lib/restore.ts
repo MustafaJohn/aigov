@@ -7,18 +7,18 @@ export const GDPR_CATEGORY_META: Record<
   { label: string; shortLabel: string; badgeClass: string }
 > = {
   ORDINARY_PERSONAL: {
-    label: 'Ordinary Personal Data (Art 4(1))',
+    label: 'Personal Data',
     shortLabel: 'Personal Data',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
   },
   SPECIAL_CATEGORY: {
-    label: 'Special Category Data (Art 9)',
-    shortLabel: 'Art 9 Special',
+    label: 'Special Category Data',
+    shortLabel: 'Special Category',
     badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
   },
   CRIMINAL_OFFENCE: {
-    label: 'Criminal Offence Data (Art 10)',
-    shortLabel: 'Art 10 Criminal',
+    label: 'Criminal Background Data',
+    shortLabel: 'Criminal',
     badgeClass: 'bg-red-100 text-red-900 border-red-300',
   },
   CORPORATE_BUSINESS: {
@@ -229,7 +229,44 @@ export function downloadTextFile(content: string, filename: string) {
  * Exports the processed document in .docx, .pdf, or .txt via the backend exporter,
  * preserving active redactions and lawyer annotations/notes.
  */
-export async function downloadProcessedDocument(params: {
+export async function fetchFormattedPreview(params: {
+  docId?: string;
+  filename: string;
+  redactionMode?: 'restorable' | 'permanent';
+  includeHidden?: boolean;
+  blocks: Block[];
+  entities: DetectedEntity[];
+}): Promise<{ kind: 'pdf'; blob: Blob } | { kind: 'html'; html: string }> {
+  const res = await fetch(`${BACKEND_URL}/api/documents/preview`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      doc_id: params.docId,
+      filename: params.filename || 'document',
+      format: 'pdf',
+      redaction_mode: params.redactionMode ?? 'restorable',
+      include_hidden: params.includeHidden ?? false,
+      include_annotations: false,
+      blocks: params.blocks,
+      entities: params.entities,
+      notes: [],
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Preview failed (${res.status})`);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/pdf')) {
+    return { kind: 'pdf', blob: await res.blob() };
+  }
+  return { kind: 'html', html: await res.text() };
+}
+
+export async function fetchProcessedDocumentBlob(params: {
+  docId?: string;
   filename: string;
   format: 'docx' | 'pdf' | 'txt';
   redactionMode: 'restorable' | 'permanent';
@@ -238,11 +275,12 @@ export async function downloadProcessedDocument(params: {
   blocks: Block[];
   entities: DetectedEntity[];
   notes?: LegalNote[];
-}) {
+}): Promise<Blob> {
   const res = await fetch(`${BACKEND_URL}/api/documents/export`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      doc_id: params.docId,
       filename: params.filename || 'document',
       format: params.format,
       redaction_mode: params.redactionMode,
@@ -264,7 +302,21 @@ export async function downloadProcessedDocument(params: {
     throw new Error(err.detail || `Export failed (${res.status})`);
   }
 
-  const blob = await res.blob();
+  return res.blob();
+}
+
+export async function downloadProcessedDocument(params: {
+  docId?: string;
+  filename: string;
+  format: 'docx' | 'pdf' | 'txt';
+  redactionMode: 'restorable' | 'permanent';
+  includeHidden?: boolean;
+  includeAnnotations?: boolean;
+  blocks: Block[];
+  entities: DetectedEntity[];
+  notes?: LegalNote[];
+}) {
+  const blob = await fetchProcessedDocumentBlob(params);
   const baseName = (params.filename || 'document').replace(/\.[^/.]+$/, '');
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Columns2, Copy, Download, FileText, Loader2, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Columns2, Copy, FileText, Lock, Save, ShieldCheck } from 'lucide-react';
 import { Block, DetectedEntity, LegalNote } from '../lib/types';
-import { compileProtectedDocument, downloadProcessedDocument, generateProtectedBlockText } from '../lib/restore';
+import { compileProtectedDocument, generateProtectedBlockText } from '../lib/restore';
+import { FormattedPreview } from './FormattedPreview';
 import { Button, cx, ProtectedText, Segmented } from './ui';
 
 interface RedactedOnlyViewProps {
+  docId?: string;
   blocks: Block[];
   entities: DetectedEntity[];
   notes?: LegalNote[];
@@ -14,25 +16,25 @@ interface RedactedOnlyViewProps {
   documentName?: string;
   onProceedToAI?: () => void;
   onBackToReview?: () => void;
+  onSaveDocument?: () => void;
   aiLocked?: boolean;
   gateReason?: string | null;
 }
 
 export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
+  docId,
   blocks,
   entities,
-  notes = [],
-  includeHidden = false,
   documentName = 'document',
   onProceedToAI,
   onBackToReview,
+  onSaveDocument,
   aiLocked = false,
   gateReason = null,
 }) => {
+  const hasFormattedPreview = Boolean(docId && /\.(pdf|docx|xlsx)$/i.test(documentName));
   const [copied, setCopied] = useState<boolean>(false);
-  const [viewMode, setViewMode] = useState<'clean' | 'comparison'>('clean');
-  const [exportingFormat, setExportingFormat] = useState<'docx' | 'pdf' | 'txt' | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'formatted' | 'clean' | 'comparison'>(hasFormattedPreview ? 'formatted' : 'clean');
 
   const redactedText = compileProtectedDocument(blocks, entities, false);
   const activeCount = entities.filter((e) => e.is_active).length;
@@ -43,28 +45,6 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
     navigator.clipboard.writeText(redactedText);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  };
-
-  // Placeholders stay in; saved case notes are added as annotations. Built by the gateway server.
-  const handleDownload = async (format: 'docx' | 'pdf' | 'txt') => {
-    setExportError(null);
-    setExportingFormat(format);
-    try {
-      await downloadProcessedDocument({
-        filename: documentName,
-        format,
-        redactionMode: 'restorable',
-        includeHidden,
-        includeAnnotations: true,
-        blocks,
-        entities,
-        notes,
-      });
-    } catch (err: unknown) {
-      setExportError((err instanceof Error && err.message) || 'The file could not be generated.');
-    } finally {
-      setExportingFormat(null);
-    }
   };
 
   const renderOriginalBlockText = (block: Block) => {
@@ -144,13 +124,14 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
       </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented
+        <Segmented<'formatted' | 'clean' | 'comparison'>
           label="View"
           value={viewMode}
           onChange={setViewMode}
           options={[
-            { value: 'clean', label: 'Protected copy', icon: <FileText className="h-3.5 w-3.5" /> },
-            { value: 'comparison', label: 'Compare with original', icon: <Columns2 className="h-3.5 w-3.5" /> },
+            ...(hasFormattedPreview ? [{ value: 'formatted' as const, label: 'Formatted view', icon: <FileText className="h-3.5 w-3.5" /> }] : []),
+            { value: 'clean' as const, label: hasFormattedPreview ? 'Text view' : 'Protected copy', icon: <FileText className="h-3.5 w-3.5" /> },
+            { value: 'comparison' as const, label: 'Compare with original', icon: <Columns2 className="h-3.5 w-3.5" /> },
           ]}
         />
         <div className="flex items-center gap-1.5">
@@ -162,37 +143,19 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
           >
             <span aria-live="polite">{copied ? 'Copied' : 'Copy text'}</span>
           </Button>
-          <div role="group" aria-label="Download protected copy" className="flex items-center gap-0.5">
-            {(['docx', 'pdf', 'txt'] as const).map((fmt) => (
-              <Button
-                key={fmt}
-                size="sm"
-                variant="ghost"
-                disabled={exportingFormat !== null}
-                aria-busy={exportingFormat === fmt}
-                title={`Download the protected copy with case notes as .${fmt}`}
-                icon={
-                  exportingFormat === fmt ? (
-                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )
-                }
-                onClick={() => handleDownload(fmt)}
-              >
-                .{fmt}
-              </Button>
-            ))}
-          </div>
+          {onSaveDocument && (
+            <Button size="sm" variant="ghost" icon={<Save className="h-4 w-4" />} onClick={onSaveDocument}>
+              Save protected copy
+            </Button>
+          )}
         </div>
       </div>
-      {exportError && (
-        <p role="alert" className="-mt-2 text-sm text-danger">
-          {exportError}
-        </p>
-      )}
 
-      {viewMode === 'clean' ? (
+      {viewMode === 'formatted' && hasFormattedPreview ? (
+        <div className="rounded-lg border border-line bg-vellum p-3">
+          <FormattedPreview docId={docId} documentName={documentName} blocks={blocks} entities={entities} />
+        </div>
+      ) : viewMode === 'clean' ? (
         <div className="rounded-lg border border-line bg-vellum px-3 py-6 sm:px-8 sm:py-10">
           <article
             aria-label="Protected copy"

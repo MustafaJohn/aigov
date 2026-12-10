@@ -13,9 +13,9 @@ import { AICopilotDrawer } from '../components/AICopilotDrawer';
 import { EntityDatabaseTable } from '../components/EntityDatabaseTable';
 import { NotesPanel } from '../components/NotesPanel';
 import { ExportModal } from '../components/ExportModal';
-import { CustodyRail, GateState } from '../components/CustodyRail';
+import { GateState } from '../components/CustodyRail';
 import { CustomAnnotationCategory, DocumentIR, DetectedEntity, GDPRCategory, LegalNote, PracticeArea } from '../lib/types';
-import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory, downloadTextFile } from '../lib/restore';
+import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory } from '../lib/restore';
 import { detectPracticeArea } from '../lib/prompts';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
@@ -49,7 +49,7 @@ export default function Home() {
   const [notes, setNotes] = useState<LegalNote[]>(DEFAULT_NOTES);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(DEFAULT_NOTES[0].id);
 
-  const [includeHidden, setIncludeHidden] = useState<boolean>(false);
+  const includeHidden = false;
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -85,21 +85,17 @@ export default function Home() {
   };
 
   // Fail-safe gate state. AI dispatch is only possible when gatePassed is true.
-  const [gateAcknowledged, setGateAcknowledged] = useState<boolean>(false);
   const [unresolvedUncertain, setUnresolvedUncertain] = useState<number>(0);
   const [resolvedUncertainKeys, setResolvedUncertainKeys] = useState<Set<string>>(new Set());
 
   const gateStatus = docIR?.report.status;
   const gateBlocked = !docIR || gateStatus === 'BLOCKED';
-  const gateNeedsAck = gateStatus === 'READY_WITH_WARNINGS' && !gateAcknowledged;
-  const gatePassed = !gateBlocked && !gateNeedsAck && unresolvedUncertain === 0;
+  const gatePassed = !gateBlocked && unresolvedUncertain === 0;
   const gateReason = gateBlocked
     ? 'This document is blocked at intake and cannot be sent to an AI provider.'
-    : gateNeedsAck
-      ? 'Read the intake notices below the document and confirm them before using AI.'
-      : unresolvedUncertain > 0
-        ? `Confirm or dismiss ${unresolvedUncertain} uncertain item(s) in the review screen first.`
-        : null;
+    : unresolvedUncertain > 0
+      ? `Confirm or dismiss ${unresolvedUncertain} uncertain item(s) in the review screen first.`
+      : null;
 
   // Single entry point for navigation: the AI view is only reachable once the gate has passed.
   const selectView = (v: typeof activeView) => {
@@ -144,7 +140,6 @@ export default function Home() {
     setActiveView('intake');
     setDocIR(null);
     setEntities([]);
-    setGateAcknowledged(false);
     setUnresolvedUncertain(0);
     setErrorMessage(null);
   };
@@ -171,7 +166,6 @@ export default function Home() {
       const data = await res.json();
       setDocIR(data.ir);
       setEntities(data.detection.entities || []);
-      setGateAcknowledged(false);
       setUnresolvedUncertain(0);
       setResolvedUncertainKeys(new Set());
       setActiveView('review');
@@ -203,6 +197,36 @@ export default function Home() {
     setEntities((prev) => prev.filter((e) => e.id !== entityId));
   };
 
+  // Reclassify existing entity/group to a different type & GDPR category
+  const handleUpdateEntityCategory = (
+    entityIds: string[],
+    entityType: string,
+    gdprCategoryOverride?: GDPRCategory
+  ) => {
+    if (entityIds.length === 0) return;
+    const idSet = new Set(entityIds);
+    const matchedCustom = customCategories.find((c) => c.typeKey === entityType);
+    const resolvedGdprCategory =
+      gdprCategoryOverride || matchedCustom?.gdprCategory || inferGDPRCategory(entityType);
+
+    setEntities((prev) => {
+      const remaining = prev.filter((e) => !idSet.has(e.id));
+      const nextPlaceholder = generateTypedPlaceholder(entityType, remaining);
+      return prev.map((e) =>
+        idSet.has(e.id)
+          ? {
+              ...e,
+              type: entityType,
+              placeholder: nextPlaceholder,
+              gdpr_category: resolvedGdprCategory,
+              is_active: true,
+              tier: 'manual',
+            }
+          : e
+      );
+    });
+  };
+
   // Manual Highlighting (Text selection or custom term input)
   const handleAddManualEntity = (
     term: string,
@@ -227,15 +251,19 @@ export default function Home() {
       const text = block.text;
       let startIdx = text.toLowerCase().indexOf(cleanTerm.toLowerCase());
 
+      const updatedIds: string[] = [];
+
       while (startIdx !== -1) {
         const endIdx = startIdx + cleanTerm.length;
         const matchedSubstring = text.substring(startIdx, endIdx);
 
-        const alreadyExists = entities.some(
+        const existing = entities.find(
           (e) => e.block_id === block.id && e.start === startIdx && e.end === endIdx
         );
 
-        if (!alreadyExists) {
+        if (existing) {
+          updatedIds.push(existing.id);
+        } else {
           newEntities.push({
             id: `ent_manual_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
             block_id: block.id,
@@ -255,6 +283,25 @@ export default function Home() {
         }
 
         startIdx = text.toLowerCase().indexOf(cleanTerm.toLowerCase(), endIdx);
+      }
+
+      if (updatedIds.length > 0) {
+        const idSet = new Set(updatedIds);
+        setEntities((prev) =>
+          prev.map((e) =>
+            idSet.has(e.id)
+              ? {
+                  ...e,
+                  type: entityType,
+                  placeholder: nextPlaceholder,
+                  gdpr_category: resolvedGdprCategory,
+                  is_active: true,
+                  tier: 'manual',
+                  ...(annotation?.trim() ? { annotation: annotation.trim() } : {}),
+                }
+              : e
+          )
+        );
       }
     });
 
@@ -341,23 +388,10 @@ export default function Home() {
     }
   };
 
-  // 1-Click Save / Download Protected Document
+  // Open unified Export / Save Protected Copy modal (Word, PDF, TXT)
   const handleSaveDocument = () => {
     if (!docIR) return;
-    const compiled = compileProtectedDocument(docIR.blocks, entities, includeHidden);
-    downloadTextFile(compiled, `protected-${docIR.source.filename || 'document'}.txt`);
-    try {
-      localStorage.setItem('project_legal_saved_doc', JSON.stringify({
-        doc_id: docIR.doc_id,
-        filename: docIR.source.filename,
-        entitiesCount: entities.length,
-        saved_at: new Date().toISOString()
-      }));
-    } catch {
-      // Ignore
-    }
-    setToastMessage(`Protected copy of "${docIR.source.filename}" downloaded.`);
-    setTimeout(() => setToastMessage(null), 4000);
+    setIsExportModalOpen(true);
   };
 
   // Quick In-Line Note Creation (without navigating away)
@@ -447,16 +481,6 @@ export default function Home() {
           hasDocument={!!docIR}
         />
 
-        {docIR && (
-          <CustodyRail
-            activeView={showIntake ? 'intake' : activeView}
-            onSelectView={navigate}
-            gateState={gateState}
-            gateReason={gateReason}
-            maskedCount={entities.filter((e) => e.is_active).length}
-          />
-        )}
-
         <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
           <div className="mx-auto w-full max-w-[1400px] space-y-5 px-4 py-6 sm:px-6 lg:py-8">
             {toastMessage && (
@@ -508,8 +532,8 @@ export default function Home() {
                   description={VIEW_COPY[activeView]?.description ?? ''}
                 />
 
-                {/* A blocked document says so first; intake notices to confirm sit below the workspace. */}
-                {docIR.report.status === 'BLOCKED' && <GateBanner report={docIR.report} />}
+                {/* Intake gate notice sits above the workspace */}
+                <GateBanner report={docIR.report} />
 
                 {activeView === 'review' && (
                   <SideBySideReview
@@ -517,11 +541,11 @@ export default function Home() {
                     entities={entities}
                     onToggleEntity={handleToggleEntity}
                     onAddManualEntity={handleAddManualEntity}
+                    onUpdateEntityCategory={handleUpdateEntityCategory}
                     onRemoveEntity={handleRemoveEntity}
                     customCategories={customCategories}
                     onAddCustomCategory={handleAddCustomCategory}
                     includeHidden={includeHidden}
-                    onToggleIncludeHidden={() => setIncludeHidden(!includeHidden)}
                     onProceedToRedacted={() => selectView('redacted_only')}
                     onProceedToAI={() => selectView('ai')}
                     onUnresolvedUncertainChange={setUnresolvedUncertain}
@@ -534,6 +558,7 @@ export default function Home() {
 
                 {activeView === 'redacted_only' && (
                   <RedactedOnlyView
+                    docId={docIR.doc_id}
                     blocks={docIR.blocks}
                     entities={entities}
                     notes={notes}
@@ -541,6 +566,7 @@ export default function Home() {
                     documentName={docIR.source.filename}
                     onProceedToAI={() => selectView('ai')}
                     onBackToReview={() => selectView('review')}
+                    onSaveDocument={handleSaveDocument}
                     aiLocked={!gatePassed}
                     gateReason={gateReason}
                   />
@@ -572,10 +598,6 @@ export default function Home() {
                     onAddManualEntity={handleAddManualEntity}
                   />
                 )}
-
-                {docIR.report.status !== 'BLOCKED' && (
-                  <GateBanner report={docIR.report} acknowledged={gateAcknowledged} onAcknowledge={() => setGateAcknowledged(true)} />
-                )}
               </>
             )}
           </div>
@@ -603,6 +625,7 @@ export default function Home() {
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
+        docId={docIR?.doc_id}
         documentName={docIR?.source.filename}
         blocks={docIR?.blocks || []}
         entities={entities}

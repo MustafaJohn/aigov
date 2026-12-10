@@ -408,11 +408,11 @@ export function typeLabel(type: string): string {
 export const MANUAL_TYPES: Array<{ type: string; label: string }> = [
   { type: 'PERSON', label: 'Person' },
   { type: 'ORGANISATION', label: 'Organisation' },
-  { type: 'HEALTH_DATA', label: 'Health (Art 9)' },
-  { type: 'CRIMINAL_DATA', label: 'Criminal (Art 10)' },
+  { type: 'HEALTH_DATA', label: 'Health records' },
+  { type: 'CRIMINAL_DATA', label: 'Criminal background' },
   { type: 'OPINION_ALLEGATION', label: 'Opinion' },
   { type: 'INDIRECT_IDENTIFIER', label: 'Indirect identifier' },
-  { type: 'PERSONAL_ATTRIBUTE', label: 'Personal attribute' },
+  { type: 'PERSONAL_ATTRIBUTE', label: 'Profession & attributes' },
   { type: 'COMPANY_REG_NUMBER', label: 'Company no.' },
   { type: 'COMPANY_VALUATION', label: 'Valuation' },
   { type: 'ACCOUNT_NUMBER', label: 'Account no.' },
@@ -442,12 +442,12 @@ export function GdprBadge({ entity }: { entity: Pick<DetectedEntity, 'type' | 'g
   );
 }
 
-/** Options for a GDPR tier filter, in order of seriousness. */
+/** Options for a category filter, in order of sensitivity. */
 export const GDPR_FILTER_OPTIONS: Array<{ value: 'ALL' | GDPRCategory; label: string }> = [
-  { value: 'ALL', label: 'All GDPR tiers' },
-  { value: 'SPECIAL_CATEGORY', label: 'Special category (Art 9)' },
-  { value: 'CRIMINAL_OFFENCE', label: 'Criminal offence (Art 10)' },
-  { value: 'ORDINARY_PERSONAL', label: 'Personal data (Art 4)' },
+  { value: 'ALL', label: 'All categories' },
+  { value: 'SPECIAL_CATEGORY', label: 'Special category' },
+  { value: 'CRIMINAL_OFFENCE', label: 'Criminal background' },
+  { value: 'ORDINARY_PERSONAL', label: 'Personal data' },
   { value: 'CORPORATE_BUSINESS', label: 'Corporate / business' },
   { value: 'CUSTOM', label: 'Custom' },
 ];

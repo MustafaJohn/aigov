@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Download, FilePlus2, MessageSquareText, PanelLeft, Save } from 'lucide-react';
+import { Download, FilePlus2, PanelLeft, Save } from 'lucide-react';
 import { Button, IconButton } from './ui';
 
 interface TopBarProps {
@@ -9,8 +9,8 @@ interface TopBarProps {
   onToggleSidebar: () => void;
   documentName?: string;
   activeView: string;
-  onOpenAICopilot: () => void;
-  isCopilotOpen: boolean;
+  onOpenAICopilot?: () => void;
+  isCopilotOpen?: boolean;
   onOpenExportModal: () => void;
   onSaveDocument?: () => void;
   onNewIntake: () => void;
@@ -31,8 +31,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSidebar,
   documentName,
   activeView,
-  onOpenAICopilot,
-  isCopilotOpen,
   onOpenExportModal,
   onSaveDocument,
   onNewIntake,
@@ -77,7 +75,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 variant="ghost"
                 icon={<Save className="h-4 w-4" />}
                 onClick={onSaveDocument}
-                title="Download the protected copy (.txt)"
+                title="Download the protected copy"
                 className="max-md:hidden"
               >
                 Save protected copy
@@ -92,17 +90,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             >
               <span className="hidden sm:inline">Export</span>
               <span className="sr-only sm:hidden">Export</span>
-            </Button>
-            <Button
-              size="sm"
-              variant={isCopilotOpen ? 'primary' : 'secondary'}
-              icon={<MessageSquareText className="h-4 w-4" />}
-              onClick={onOpenAICopilot}
-              aria-expanded={isCopilotOpen}
-              aria-controls="ai-drawer"
-            >
-              <span className="hidden sm:inline">Quick ask</span>
-              <span className="sr-only sm:hidden">Quick ask</span>
             </Button>
           </>
         )}

@@ -123,6 +123,7 @@ class ExportNote(BaseModel):
 
 
 class ExportDocumentRequest(BaseModel):
+    doc_id: Optional[str] = None
     filename: str = "document"
     format: Literal["docx", "pdf", "txt"] = "docx"
     redaction_mode: Literal["restorable", "permanent"] = "restorable"

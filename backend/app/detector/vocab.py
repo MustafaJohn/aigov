@@ -1,0 +1,165 @@
+"""
+Domain vocabularies for UK GDPR and legal-document entity detection.
+
+Keeping term lists in data rather than inline regexes makes them easy to review
+and extend without touching pattern syntax.
+"""
+
+# Standalone UK GDPR Art 9 health conditions, treatments, medications & specialists
+HEALTH_TERMS = (
+    r"work-related\s+stress",
+    r"acute\s+stress\s+reaction",
+    r"clinical\s+depression",
+    r"major\s+depressive\s+disorder",
+    r"(?<!economic\s)depression",
+    r"bipolar(?:\s+disorder)?",
+    r"schizophrenia",
+    r"psychosis",
+    r"post-traumatic\s+stress(?:\s+disorder)?",
+    r"ptsd",
+    r"generalised\s+anxiety(?:\s+disorder)?",
+    r"anxiety",
+    r"obsessive[\s-]compulsive\s+disorder",
+    r"\bocd\b",
+    r"autism\s+spectrum(?:\s+disorder)?",
+    r"\badhd\b",
+    r"eating\s+disorder",
+    r"anorexia",
+    r"bulimia",
+    r"panic\s+attacks?",
+    r"suicidal\s+(?:thoughts?|ideation)",
+    r"self-harm",
+    r"nervous\s+breakdown",
+    r"mental\s+(?:health\s+crisis|breakdown|impairment)",
+    r"physical\s+impairment",
+    r"chronic\s+(?:pain|fatigue|illness)",
+    r"type\s+[12]\s+diabetes",
+    r"diabetes",
+    r"epilepsy",
+    r"asthma",
+    r"hypertension",
+    r"cancer",
+    r"chemotherapy",
+    r"radiotherapy",
+    r"fibromyalgia",
+    r"arthritis",
+    r"migraine",
+    r"insomnia",
+    r"dementia",
+    r"alzheimer['’]?s(?:\s+disease)?",
+    r"parkinson['’]?s(?:\s+disease)?",
+    r"multiple\s+sclerosis",
+    r"stroke(?!\s+of\b)",
+    r"hiv(?:\s*[\-\/]?\s*(?:positive|negative|status|aids))?",
+    r"miscarriage",
+    r"post-natal\s+depression",
+    r"pregnancy\s+complications?",
+    r"fertility\s+treatment",
+    r"\bivf\b",
+    r"antidepressants?",
+    r"sertraline",
+    r"fluoxetine",
+    r"citalopram",
+    r"insulin",
+    r"dialysis",
+    r"psychiatrist",
+    r"psychologist",
+    r"oncologist",
+    r"cardiologist",
+    r"neurologist",
+    r"occupational\s+therapy",
+    r"physiotherapy",
+    r"psychotherapy",
+    r"cognitive\s+behavioural\s+therapy",
+    r"counselling\s+sessions?",
+    r"wheelchair\s+user",
+    r"hearing\s+loss",
+    r"visual\s+impairment",
+    r"broken\s+(?:arm|leg|wrist|ankle|rib)",
+    r"knee\s+replacement",
+    r"hip\s+replacement",
+    r"spinal\s+surgery",
+    r"heart\s+attack",
+)
+
+# UK GDPR Art 9 religious & philosophical terms
+RELIGION_DENOMINATIONS = (
+    "Muslim",
+    "Christian",
+    "Jewish",
+    "Hindu",
+    "Sikh",
+    "Buddhist",
+    "Catholic",
+)
+
+WORSHIP_PLACES = (
+    "church",
+    "mosque",
+    "synagogue",
+    "temple",
+    "gurdwara",
+)
+
+# Major UK trade union abbreviations
+TRADE_UNION_ABBREVIATIONS = (
+    "UNISON",
+    "UNITE",
+    "GMB",
+    "RMT",
+    "NASUWT",
+    "NEU",
+    "BMA",
+    "TUC",
+)
+
+# Major UK retail/commercial banks
+UK_BANK_PATTERNS = (
+    r"Barclays(?:\s+Bank)?(?:\s+PLC)?",
+    r"HSBC(?:\s+Bank)?(?:\s+PLC)?",
+    r"Lloyds(?:\s+Bank)?(?:\s+PLC)?",
+    r"NatWest(?:\s+Bank)?",
+    r"Santander",
+    r"Standard\s+Chartered",
+)
+
+# Surrounding-context cues for classifying MONETARY_AMOUNT (personal vs corporate)
+PERSONAL_AMOUNT_CUES = (
+    "salary",
+    "wage",
+    "wages",
+    "remuneration",
+    "annual pay",
+    "income",
+    "pension",
+    "bonus",
+    "severance",
+    "redundancy",
+    "maintenance",
+    "alimony",
+    "arrears",
+    "rent",
+    "benefit",
+    "benefits",
+)
+
+CORPORATE_AMOUNT_CUES = (
+    "valuation",
+    "deal value",
+    "enterprise value",
+    "equity value",
+    "purchase price",
+    "consideration",
+    "turnover",
+    "revenue",
+    "ebitda",
+    "market cap",
+    "market capitalisation",
+    "net assets",
+    "share capital",
+    "loan facility",
+    "credit facility",
+    "acquisition",
+    "shareholding",
+    "equity stake",
+)

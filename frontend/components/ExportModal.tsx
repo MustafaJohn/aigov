@@ -12,6 +12,7 @@ type RedactionMode = 'restorable' | 'permanent';
 interface ExportModalProps {
   isOpen: boolean;
   onClose: () => void;
+  docId?: string;
   documentName?: string;
   blocks: Block[];
   entities: DetectedEntity[];
@@ -23,6 +24,7 @@ interface ExportModalProps {
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
+  docId,
   documentName = 'document',
   blocks,
   entities,
@@ -39,6 +41,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setExportingFormat(format);
     try {
       await downloadProcessedDocument({
+        docId,
         filename: documentName,
         format,
         redactionMode,

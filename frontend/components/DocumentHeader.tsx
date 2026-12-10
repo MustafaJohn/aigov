@@ -13,10 +13,9 @@ interface DocumentHeaderProps {
 }
 
 /** Page heading for every document view: what you're looking at and the document's vital signs. */
-export const DocumentHeader: React.FC<DocumentHeaderProps> = ({ docIR, entities, title, description }) => {
+export const DocumentHeader: React.FC<DocumentHeaderProps> = ({ docIR, title, description }) => {
   if (!docIR) return null;
 
-  const activeCount = entities.filter((e) => e.is_active).length;
   const formatLabel = docIR.source.format === 'unknown' ? 'File' : docIR.source.format.toUpperCase();
 
   return (
@@ -29,16 +28,6 @@ export const DocumentHeader: React.FC<DocumentHeaderProps> = ({ docIR, entities,
         <div className="flex gap-1.5">
           <dt className="text-muted">Format</dt>
           <dd className="font-medium text-ink">{formatLabel}</dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt className="text-muted">Sections</dt>
-          <dd className="font-medium tabular-nums text-ink">{docIR.blocks.length}</dd>
-        </div>
-        <div className="flex gap-1.5">
-          <dt className="text-muted">Masked</dt>
-          <dd className="font-medium tabular-nums text-seal-strong">
-            {activeCount} of {entities.length}
-          </dd>
         </div>
       </dl>
     </div>

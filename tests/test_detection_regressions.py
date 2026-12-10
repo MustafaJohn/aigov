@@ -165,6 +165,135 @@ def test_guard_does_not_flag_lowercase_words():
     assert _check("Prices rose after the grant.", [_ent("Rose Grant")]).passed
 
 
+def test_monetary_amount_variable_decimals():
+    text = "The settlement was £4.2m, with £1.8 million in cash and $500.5k in bonds."
+    ir = intake_file("amounts.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    masked = [e.text for e in det.entities if e.type == "MONETARY_AMOUNT"]
+    assert masked == ["£4.2m", "£1.8 million", "$500.5k"]
+
+
+def test_company_valuation_shareholding_percentages():
+    text = "He holds a shareholding of 35% in the company and an equity stake of 12.5 %."
+    ir = intake_file("shareholding.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    masked = [e.text for e in det.entities if e.type == "COMPANY_VALUATION"]
+    assert masked == ["35%", "12.5 %"]
+
+
+def test_company_valuation_masks_value_not_label():
+    text = "The agreed EBITDA multiple of 6x values the business at £4.2m."
+    ir = intake_file("ebitda.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    vals = [e.text for e in det.entities if e.type == "COMPANY_VALUATION"]
+    assert vals == ["6x"]
+
+
+def test_classification_context_and_uncertain_tiers():
+    text = (
+        "The £4.2m acquisition completed. His annual salary was £45,000. "
+        "John Smith Plumbing invoiced Meridian Builders Ltd. "
+        "Marcus Bell was unable to cope with the workload. "
+        "The rate was fixed with interest at 4.25 per cent."
+    )
+    ir = intake_file("classify_ctx.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    deal = next(e for e in det.entities if e.type == "MONETARY_AMOUNT" and e.text == "£4.2m")
+    salary = next(e for e in det.entities if e.type == "MONETARY_AMOUNT" and e.text == "£45,000")
+    assert deal.gdpr_category == "CORPORATE_BUSINESS"
+    assert salary.gdpr_category == "ORDINARY_PERSONAL"
+
+    from app.detector.patterns import classify_gdpr_category
+    assert classify_gdpr_category("ORGANISATION", "John Smith Plumbing") == "ORDINARY_PERSONAL"
+    assert classify_gdpr_category("ORGANISATION", "Acme Services", "sole trader") == "ORDINARY_PERSONAL"
+    corp = next(e for e in det.entities if e.type == "ORGANISATION" and e.text.rstrip(".") == "Meridian Builders Ltd")
+    assert corp.gdpr_category == "CORPORATE_BUSINESS"
+
+    opinion = next(e for e in det.entities if e.type == "OPINION_ALLEGATION")
+    assert opinion.tier == "uncertain"
+    assert opinion.gdpr_category == "ORDINARY_PERSONAL"
+
+    assert not any(e.type == "INDIRECT_IDENTIFIER" and "4.25" in e.text for e in det.entities)
+
+
+def test_opinion_allegation_case_sensitive_names():
+    text = (
+        "The courier service was unreliable. "
+        "The data was unreliable and incomplete. "
+        "The market was volatile in 2022."
+    )
+    ir = intake_file("opinion_fp.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    opinions = [e for e in det.entities if e.type == "OPINION_ALLEGATION"]
+    assert opinions == []
+
+
+def test_health_and_criminal_ordinary_legal_english():
+    text = (
+        "Notice was served in the prescribed form. "
+        "She is living with her mother in Leeds. "
+        "The company is experiencing cash-flow difficulties. "
+        "The trustee charged with administering the fund resigned."
+    )
+    ir = intake_file("ordinary_legal.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    bad = [e for e in det.entities if e.type in ("HEALTH_DATA", "CRIMINAL_DATA")]
+    assert bad == []
+
+
+def test_criminal_span_stops_at_clause():
+    text = "He was convicted of theft in 2019 and was later employed by the Council."
+    ir = intake_file("criminal_clause.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    crim = [e.text for e in det.entities if e.type == "CRIMINAL_DATA"]
+    assert crim == ["theft"]
+
+
+def test_health_recall_common_conditions():
+    samples = [
+        ("She has depression and anxiety.", ["depression", "anxiety"]),
+        ("He had a stroke in 2021 and now has dementia.", ["stroke", "dementia"]),
+        ("She is HIV positive.", ["HIV positive"]),
+        ("He was off work for six weeks with depression.", ["depression"]),
+        ("She sees a psychiatrist monthly.", ["psychiatrist"]),
+    ]
+    for idx, (text, expected) in enumerate(samples):
+        ir = intake_file(f"health_{idx}.txt", text.encode("utf-8"))
+        det = ENGINE.detect(ir)
+        health = [e.text.lower() for e in det.entities if e.type == "HEALTH_DATA"]
+        for exp in expected:
+            assert any(exp.lower() in h for h in health), f"Missing {exp!r} in {text!r}: got {health}"
+
+
+def test_arther_bell_lowercase_and_overlap():
+    ir = intake_file("arther.txt", b"Mr Arther bell attended the meeting.")
+    det = ENGINE.detect(ir)
+    people = [e.text for e in det.entities if e.type == "PERSON"]
+    assert "Mr Arther bell" in people
+
+    ir_lower = intake_file("arther_lower.txt", b"arther bell attended the meeting.")
+    det_lower = ENGINE.detect(ir_lower)
+    lower_people = [e for e in det_lower.entities if e.type == "PERSON" and "arther bell" in e.text.lower()]
+    assert lower_people and all(e.tier == "uncertain" for e in lower_people)
+
+
+def test_public_reference_and_sort_code_dates():
+    text = "Under the Pensions Order 2005, the hearing is listed for 12-03-26."
+    ir = intake_file("public_ref_date.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    assert not any(e.type in ("REFERENCE", "MATTER_REF") and e.text == "2005" for e in det.entities)
+    assert not any(e.type == "SORT_CODE" and e.text == "12-03-26" for e in det.entities)
+
+
+def test_org_stem_skips_gpe_city_names():
+    text = "Manchester University is based in Manchester. London Logistics Ltd operates in London."
+    ir = intake_file("org_city.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    orgs = [e.text for e in det.entities if e.type == "ORGANISATION"]
+    assert "Manchester" not in orgs
+    assert "London" not in orgs
+
+
 if __name__ == "__main__":
     print("=" * 70)
     print("RUNNING DETECTION REGRESSION SUITE")
@@ -186,6 +315,17 @@ if __name__ == "__main__":
         test_guard_structured_without_entities(raw)
     test_guard_single_word_alias_is_review_not_block()
     test_guard_does_not_flag_lowercase_words()
+    test_monetary_amount_variable_decimals()
+    test_company_valuation_shareholding_percentages()
+    test_company_valuation_masks_value_not_label()
+    test_classification_context_and_uncertain_tiers()
+    test_opinion_allegation_case_sensitive_names()
+    test_health_and_criminal_ordinary_legal_english()
+    test_criminal_span_stops_at_clause()
+    test_health_recall_common_conditions()
+    test_arther_bell_lowercase_and_overlap()
+    test_public_reference_and_sort_code_dates()
+    test_org_stem_skips_gpe_city_names()
     print("=" * 70)
     print("ALL DETECTION REGRESSION SUITE CASES PASSED!")
     print("=" * 70)

@@ -21,10 +21,11 @@ from app.models import (
     AuditRecord,
     ExportDocumentRequest,
 )
-from app.exporter import export_processed_document
+from app.exporter import export_processed_document, preview_processed_document
 from app.parser.intake import intake_file
 from app.detector.engine import DetectionEngine
 from app.guard.checker import GuardEngine
+from app.source_store import store_source_document
 from app.llm.client import execute_llm_summary
 from app.llm.llm_dispatch import get_dispatcher
 from app.llm.audit import record_audit_event
@@ -76,6 +77,7 @@ async def upload_document(
         
         # 1. Parse into standard IR & Gate report
         doc_ir = intake_file(filename, content)
+        store_source_document(doc_ir.doc_id, filename, doc_ir.source.format, content)
 
         # 2. If blocked at intake, return immediately with empty entities
         if doc_ir.report.status == "BLOCKED":
@@ -109,6 +111,16 @@ def export_document(request: ExportDocumentRequest):
     except Exception:
         logger.exception("Document export failed for %s (%s)", request.filename, request.format)
         raise HTTPException(status_code=500, detail="Could not generate the exported document.")
+
+
+@app.post("/api/documents/preview")
+def preview_document(request: ExportDocumentRequest):
+    try:
+        payload, media_type = preview_processed_document(request)
+        return Response(content=payload, media_type=media_type)
+    except Exception:
+        logger.exception("Document preview failed for %s", request.filename)
+        raise HTTPException(status_code=500, detail="Could not generate the formatted preview.")
 
 @app.post("/api/guard/outbound-check", response_model=OutboundCheckResponse)
 def outbound_check(request: OutboundCheckRequest):

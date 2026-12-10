@@ -9,12 +9,14 @@ import { Badge, Button, cx, Dialog, Field, GDPR_FILTER_OPTIONS, GdprBadge, IconB
 /** Tallest the selection popover gets (all types, a new-category form and the note field). */
 const POPOVER_MAX_HEIGHT = 380;
 
-const GDPR_CREATE_OPTIONS: Array<{ value: GDPRCategory; label: string }> = [
-  { value: 'ORDINARY_PERSONAL', label: 'Personal data (Art 4)' },
-  { value: 'SPECIAL_CATEGORY', label: 'Special category (Art 9)' },
-  { value: 'CRIMINAL_OFFENCE', label: 'Criminal offence (Art 10)' },
-  { value: 'CORPORATE_BUSINESS', label: 'Corporate / business' },
-  { value: 'CUSTOM', label: 'Custom' },
+const GDPR_CREATE_OPTIONS: Array<{ id: string; value: GDPRCategory; label: string }> = [
+  { id: 'personal_data', value: 'ORDINARY_PERSONAL', label: 'Personal data' },
+  { id: 'profession', value: 'ORDINARY_PERSONAL', label: 'Profession & employment' },
+  { id: 'health_records', value: 'SPECIAL_CATEGORY', label: 'Health records' },
+  { id: 'special_category', value: 'SPECIAL_CATEGORY', label: 'Special category' },
+  { id: 'criminal_background', value: 'CRIMINAL_OFFENCE', label: 'Criminal background' },
+  { id: 'corporate_business', value: 'CORPORATE_BUSINESS', label: 'Corporate / business' },
+  { id: 'custom', value: 'CUSTOM', label: 'Custom' },
 ];
 
 interface SideBySideReviewProps {
@@ -22,11 +24,11 @@ interface SideBySideReviewProps {
   entities: DetectedEntity[];
   onToggleEntity: (entityId: string) => void;
   onAddManualEntity: (text: string, blockId?: string, entityType?: string, annotation?: string, gdprCategory?: GDPRCategory) => void;
+  onUpdateEntityCategory?: (entityIds: string[], entityType: string, gdprCategory?: GDPRCategory) => void;
   onRemoveEntity: (entityId: string) => void;
   customCategories?: CustomAnnotationCategory[];
   onAddCustomCategory?: (name: string, gdprCategory: GDPRCategory) => CustomAnnotationCategory | null;
-  includeHidden: boolean;
-  onToggleIncludeHidden: () => void;
+  includeHidden?: boolean;
   onProceedToAI: () => void;
   onProceedToRedacted?: () => void;
   /** Lets the page know how many uncertain items still block dispatch (used to lock the AI view). */
@@ -42,11 +44,11 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   entities,
   onToggleEntity,
   onAddManualEntity,
+  onUpdateEntityCategory,
   onRemoveEntity,
   customCategories = [],
   onAddCustomCategory,
-  includeHidden,
-  onToggleIncludeHidden,
+  includeHidden = false,
   onProceedToAI,
   onProceedToRedacted,
   onUnresolvedUncertainChange,
@@ -59,8 +61,8 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   const [selectedGdprFilter, setSelectedGdprFilter] = useState<'ALL' | GDPRCategory>('ALL');
   const [showNewCatCreator, setShowNewCatCreator] = useState<boolean>(false);
   const [newCatName, setNewCatName] = useState<string>('');
-  const [newCatGdpr, setNewCatGdpr] = useState<GDPRCategory>('ORDINARY_PERSONAL');
-  const [customTerm, setCustomTerm] = useState<string>('');
+  const [newCatFieldId, setNewCatFieldId] = useState<string>('personal_data');
+  const selectedCreateOption = GDPR_CREATE_OPTIONS.find((o) => o.id === newCatFieldId) ?? GDPR_CREATE_OPTIONS[0];
   const [selectedText, setSelectedText] = useState<string>('');
   const [selectionContext, setSelectionContext] = useState<{ blockId?: string; start?: number; end?: number } | null>(null);
   const [selectionPos, setSelectionPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
@@ -78,10 +80,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
     }
     return false;
   });
-
-  const hiddenBlocksCount = blocks.filter(
-    (b) => b.visibility === 'hidden' || b.visibility === 'metadata'
-  ).length;
 
   const activeEntitiesCount = entities.filter((e) => e.is_active).length;
   const entityTypes = Array.from(new Set(entities.map((e) => e.type)));
@@ -121,8 +119,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
     }
   };
 
-  const [customTermType, setCustomTermType] = useState<string>('PERSON');
-
   const handleManualHighlightClick = (entityType: string = 'PERSON', gdprCat?: GDPRCategory) => {
     if (!selectedText) return;
     onAddManualEntity(selectedText, selectionContext?.blockId, entityType, selectionAnnotation, gdprCat);
@@ -137,23 +133,15 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   // the selection popover it is applied to the selected text straight away.
   const handleCreateCustomCategory = (applyToSelection: boolean) => {
     if (!newCatName.trim() || !onAddCustomCategory) return;
-    const created = onAddCustomCategory(newCatName.trim(), newCatGdpr);
+    const created = onAddCustomCategory(newCatName.trim(), selectedCreateOption.value);
     setNewCatName('');
     setShowNewCatCreator(false);
     if (created) {
-      setCustomTermType(created.typeKey);
       if (applyToSelection && selectedText) handleManualHighlightClick(created.typeKey, created.gdprCategory);
     }
   };
 
-  const handleAddCustomTermSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customTerm.trim()) return;
-    onAddManualEntity(customTerm.trim(), undefined, customTermType);
-    setCustomTerm('');
-  };
-
-  /** "New category" link that opens a small form; used in the side panel and the selection popover. */
+  /** "New category" link that opens a small form; used in the selection popover. */
   const renderCategoryCreator = (applyToSelection: boolean, idPrefix: string) => {
     if (!onAddCustomCategory) return null;
     if (!showNewCatCreator) {
@@ -189,13 +177,13 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
             className={cx(inputClass, 'h-8 min-w-0 flex-1 text-[13px]')}
           />
           <select
-            aria-label="GDPR tier for this category"
-            value={newCatGdpr}
-            onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
+            aria-label="Category field"
+            value={newCatFieldId}
+            onChange={(e) => setNewCatFieldId(e.target.value)}
             className={cx(inputClass, 'h-8 w-auto text-[13px]')}
           >
             {GDPR_CREATE_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
+              <option key={o.id} value={o.id}>
                 {o.label}
               </option>
             ))}
@@ -366,17 +354,17 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
           key={`ent_${ent.id}`}
           type="button"
           onClick={(e) => {
+            if (window.getSelection()?.toString().trim()) return;
             e.stopPropagation();
             onToggleEntity(ent.id);
           }}
-          onMouseUp={(e) => e.stopPropagation()}
           aria-pressed={ent.is_active}
           aria-label={`${ent.text}, ${typeLabel(ent.type)}. ${
             ent.is_active ? `Masked as ${ent.placeholder}. Press to leave unmasked.` : 'Not masked. Press to mask.'
           }`}
-          title={ent.is_active ? `Masked as ${ent.placeholder}. Click to leave unmasked.` : 'Not masked: will be sent as written. Click to mask.'}
+          title={ent.is_active ? `Masked as ${ent.placeholder}. Click to leave unmasked, or select text to change category.` : 'Not masked: will be sent as written. Click to mask, or select text to change category.'}
           className={cx(
-            'inline rounded-[3px] px-0.5 text-left font-[inherit] leading-[inherit] transition-colors cursor-pointer select-none',
+            'inline rounded-[3px] px-0.5 text-left font-[inherit] leading-[inherit] transition-colors cursor-pointer',
             ent.is_active
               ? ent.is_manual
                 ? 'bg-manual-tint text-ink shadow-[inset_0_-2px_0_var(--color-manual-line)] hover:bg-[#e2d9f7]'
@@ -386,7 +374,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         >
           {ent.text}
           {ent.is_active && (
-            <span className="ml-1 align-[1px] rounded-sm bg-seal px-1 font-mono text-[10.5px] font-medium tracking-tight text-white">
+            <span className="ml-1 align-[1px] select-none rounded-sm bg-seal px-1 font-mono text-[10.5px] font-medium tracking-tight text-white">
               {ent.placeholder}
             </span>
           )}
@@ -481,15 +469,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
           <div className="flex items-center gap-2 border-b border-line bg-vellum px-4 py-2 text-xs text-muted">
             <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <span>Select any text to mask it. Click a highlight to mask or unmask it.</span>
-            {hiddenBlocksCount > 0 && (
-              <label
-                className="ml-auto flex shrink-0 items-center gap-1.5 font-medium text-ink cursor-pointer"
-                title="Hidden text and metadata are shown here and included, masked, in what is sent to AI"
-              >
-                <input type="checkbox" checked={includeHidden} onChange={onToggleIncludeHidden} className="h-4 w-4 accent-brand" />
-                Include {hiddenBlocksCount} hidden section{hiddenBlocksCount === 1 ? '' : 's'}
-              </label>
-            )}
           </div>
 
           <div onMouseUp={handleMouseUp} className="flex-1 overflow-y-auto bg-vellum px-3 py-4 sm:px-6 sm:py-6 select-text">
@@ -557,44 +536,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                 </ul>
               </section>
             )}
-
-            {/* Add a term */}
-            <form onSubmit={handleAddCustomTermSubmit} className="space-y-2 border-b border-line px-4 py-3">
-              <label htmlFor="custom-term" className="block text-[13px] font-medium text-ink">
-                Mask something the scan missed
-              </label>
-              <input
-                id="custom-term"
-                type="text"
-                value={customTerm}
-                onChange={(e) => setCustomTerm(e.target.value)}
-                placeholder="Word or phrase"
-                className={cx(inputClass, 'h-9 w-full')}
-              />
-              <div className="flex gap-1.5">
-                <select
-                  aria-label="Type"
-                  value={customTermType}
-                  onChange={(e) => setCustomTermType(e.target.value)}
-                  className={cx(inputClass, 'h-9 min-w-0 flex-1')}
-                >
-                  {MANUAL_TYPES.map((t) => (
-                    <option key={t.type} value={t.type}>
-                      {t.label}
-                    </option>
-                  ))}
-                  {customCategories.map((cat) => (
-                    <option key={cat.id} value={cat.typeKey}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-                <IconButton label="Add" type="submit" disabled={!customTerm.trim()} className="h-9 w-9 bg-brand text-white hover:bg-brand-hover hover:text-white disabled:bg-line disabled:text-muted">
-                  <Plus className="h-4 w-4" />
-                </IconButton>
-              </div>
-              {!selectedText && renderCategoryCreator(false, 'panel')}
-            </form>
 
             {/* Filter */}
             <div className="flex flex-wrap gap-1.5 px-4 pt-3">
@@ -679,7 +620,35 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                         {grp.count > 1 && <span className="shrink-0 text-xs tabular-nums text-muted">×{grp.count}</span>}
                       </p>
                       <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                        <span>{typeLabel(grp.type)}</span>
+                        {onUpdateEntityCategory ? (
+                          <select
+                            aria-label={`Change category for ${grp.text}`}
+                            value={grp.type}
+                            onChange={(e) => {
+                              const nextType = e.target.value;
+                              const matched = customCategories.find((c) => c.typeKey === nextType);
+                              onUpdateEntityCategory(grp.ids, nextType, matched?.gdprCategory);
+                            }}
+                            className="h-6 max-w-[140px] rounded border border-line bg-surface px-1.5 text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                          >
+                            {!MANUAL_TYPES.some((t) => t.type === grp.type) &&
+                              !customCategories.some((c) => c.typeKey === grp.type) && (
+                                <option value={grp.type}>{typeLabel(grp.type)}</option>
+                              )}
+                            {MANUAL_TYPES.map((t) => (
+                              <option key={t.type} value={t.type}>
+                                {t.label}
+                              </option>
+                            ))}
+                            {customCategories.map((cat) => (
+                              <option key={cat.id} value={cat.typeKey}>
+                                {cat.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span>{typeLabel(grp.type)}</span>
+                        )}
                         {grp.isManual && <Badge tone="manual">Added by you</Badge>}
                         {grp.isActive ? <Token>{grp.placeholder}</Token> : <span className="font-medium text-caution">sent as written</span>}
                         <GdprBadge entity={{ type: grp.type, gdpr_category: grp.gdprCategory }} />

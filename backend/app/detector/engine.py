@@ -63,24 +63,19 @@ HIGH_PRIORITY_STRUCTURED = set(PATTERNS.keys()) - COMPOSITE_PROSE_PATTERNS
 FUNCTION_WORDS = {"the", "your", "our", "their", "and", "for", "with", "from", "this", "that", "into", "onto", "upon"}
 CORPORATE_ACRONYMS = {"LLP", "PLC", "LTD", "LLC", "INC"}
 
-_LOWER_TITLE_NAME_RE = re.compile(
-    r"\b(?:mr|mrs|ms|miss|dr|prof)\.?\s+([a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:\s+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){0,2})\b"
-)
-_LOWER_ROLE_NAME_RE = re.compile(
-    r"(?i:\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Partner|Director|Witness|"
-    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by)\b)"
-    r"[ \t]*[:\-–][ \t]*([a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:\s+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){1,2})\b"
-)
-
 # "WITNESS STATEMENT OF MEENA PATEL"
 CAPS_HEADING_REGEX = re.compile(r"\b(?:STATEMENT|AFFIDAVIT|DEED|MEMORANDUM)\s+OF\s+([A-Z]{2,}(?:\s+[A-Z]{2,}){1,2})\b")
 
-# "Employee: Marcus Sterling", "Prepared by - Jane Doe" (delimiter must be : or -, never a bare comma)
+# "Employee: Marcus Sterling", "Prepared by - Jane Doe", "signed by: arther bell"
 _ROLE_NAME = rf"{NAME_TOKEN}(?:[ \t]+{NAME_TOKEN}){{1,2}}"
+_LOWER_NAME_SEQ = r"[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:[ \t]+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){0,2}"
 ROLE_PREFIX_REGEX = re.compile(
     r"(?i:\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Fee\s+Earner|Partner|Director|Witness|"
-    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|Candidate|Employee|Applicant|Executive|Prepared\s+by|Attn|Attention|Dear)\b)"
-    rf"[ \t]*[:\-–][ \t]*(?:(?:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+)?({_ROLE_NAME})(?!\w)"
+    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by|Attn|Attention|Dear)\b)"
+    rf"[ \t]*[:\-–][ \t]*(?:(?i:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+)?({_ROLE_NAME}|{_LOWER_NAME_SEQ})(?!\w)"
+)
+_LOWER_TITLE_NAME_RE = re.compile(
+    rf"\b(?:mr|mrs|ms|miss|dr|prof)\.?[ \t]+({_LOWER_NAME_SEQ})\b"
 )
 # "Marcus Sterling (Executive)"
 PARENTHETICAL_ROLE_REGEX = re.compile(
@@ -271,13 +266,14 @@ class DetectionEngine:
         public = self._public_spans(blocks)
         deceased_spans, deceased_names = self._deceased_info(blocks)
         ner_ids: Set[str] = set()
+        ner_places: Set[str] = set()
         cands: List[DetectedEntity] = []
         for bid, text in blocks.items():
             cands += self._structured(bid, text)
             cands += self._rule_based(bid, text, text)
             if needs_caps_pass(text):
                 cands += [c for c in self._rule_based(bid, caps_normalised(text), text) if _has_caps_word(c.text)]
-        cands += self._ner(blocks, ner_ids, doc_lower_words)
+        cands += self._ner(blocks, ner_ids, doc_lower_words, ner_places)
 
         cands = self._drop_public(cands, public, ner_ids)
         cands = self._drop_deceased(cands, deceased_spans, deceased_names)
@@ -289,7 +285,7 @@ class DetectionEngine:
         alias_of: Dict[str, str] = {}
         cands += self._defined_term_aliases(blocks, cands, assignment, alias_of)
         cands += self._person_aliases(blocks, clusters, assignment, deceased_spans)
-        cands += self._org_aliases(blocks, cands)
+        cands += self._org_aliases(blocks, cands, ner_places)
 
         kept = self._deduplicate_spans(cands, blocks)
         self._allocate(kept, assignment, block_order, alias_of)
@@ -300,7 +296,16 @@ class DetectionEngine:
         counts: Dict[str, int] = {}
         gdpr_summary: Dict[str, int] = {}
         for e in kept:
-            e.gdpr_category = classify_gdpr_category(e.type, e.text)
+            btext = blocks.get(e.block_id, "")
+            left = max(0, e.start - 80)
+            right = min(len(btext), e.end + 80)
+            sent_start = max(btext.rfind(". ", left, e.start) + 2 if ". " in btext[left:e.start] else left,
+                             btext.rfind("\n", left, e.start) + 1 if "\n" in btext[left:e.start] else left)
+            dot_end = btext.find(". ", e.end, right)
+            nl_end = btext.find("\n", e.end, right)
+            ends = [p for p in (dot_end, nl_end) if p != -1]
+            sent_end = min(ends) if ends else right
+            e.gdpr_category = classify_gdpr_category(e.type, e.text, btext[sent_start:sent_end])
             counts[e.type] = counts.get(e.type, 0) + 1
             gdpr_summary[e.gdpr_category] = gdpr_summary.get(e.gdpr_category, 0) + 1
         return DetectionResult(
@@ -385,7 +390,8 @@ class DetectionEngine:
                 if p.get("validate") and not p["validate"](value):
                     continue
                 conf = 1.0 if p_name in STRUCTURED_CONFIDENCE_1 else (0.90 if p_name in COMPOSITE_PROSE_PATTERNS else 0.96)
-                out.append(_entity(bid, s, e, value, p_name, conf))
+                tier = "uncertain" if p_name in ("OPINION_ALLEGATION", "INDIRECT_IDENTIFIER") else "confident"
+                out.append(_entity(bid, s, e, value, p_name, conf, tier))
         return out
 
     def _rule_based(self, bid: str, text: str, original: str) -> List[DetectedEntity]:
@@ -398,8 +404,7 @@ class DetectionEngine:
                 out.append(_entity(bid, s, s + len(value), value, type_, conf, tier))
 
         for m in COMPANY_REGEX.finditer(text):
-            if "national insurance" not in m.group().lower():
-                add(m.start(), m.end(), "ORGANISATION", 0.96)
+            add(m.start(), m.end(), "ORGANISATION", 0.96)
         for m in BANK_REGEX.finditer(text):
             add(m.start(), m.end(), "ORGANISATION", 0.96)
         for m in PERSON_TITLES_REGEX.finditer(text):
@@ -414,7 +419,15 @@ class DetectionEngine:
         for m in SURNAME_FIRST_REGEX.finditer(original):
             add(m.start(), m.end(), "PERSON", 0.90)
         for m in ROLE_PREFIX_REGEX.finditer(text):
-            if not any(w.lower() in NON_PERSON_ROLE_WORDS for w in m.group(1).split()):
+            val = m.group(1)
+            words = val.split()
+            if val.islower():
+                if len(words) >= 2 and not any(
+                    self.nlp.vocab[w].is_stop or w in LABEL_WORDS or w in FUNCTION_WORDS or w in NON_PERSON_ROLE_WORDS
+                    for w in words
+                ):
+                    add(m.start(1), m.end(1), "PERSON", 0.80, "uncertain")
+            elif not any(w.lower() in NON_PERSON_ROLE_WORDS for w in words):
                 add(m.start(1), m.end(1), "PERSON", 0.75, "uncertain")
         for m in PARENTHETICAL_ROLE_REGEX.finditer(text):
             if not any(w.lower() in NON_PERSON_ROLE_WORDS for w in m.group(1).split()):
@@ -426,16 +439,15 @@ class DetectionEngine:
                 for w in words
             ) and not all(w in ORDINARY_NAME_WORDS for w in words):
                 add(m.start(), m.end(), "PERSON", 0.85)
-        for m in _LOWER_ROLE_NAME_RE.finditer(original):
-            words = m.group(1).split()
-            if len(words) >= 2 and not any(
-                self.nlp.vocab[w].is_stop or w in LABEL_WORDS or w in FUNCTION_WORDS or w in NON_PERSON_ROLE_WORDS
-                for w in words
-            ):
-                add(m.start(1), m.end(1), "PERSON", 0.80, "uncertain")
         return out
 
-    def _ner(self, blocks: Dict[str, str], ner_ids: Set[str], doc_lower_words: Set[str]) -> List[DetectedEntity]:
+    def _ner(
+        self,
+        blocks: Dict[str, str],
+        ner_ids: Set[str],
+        doc_lower_words: Set[str],
+        ner_places: Optional[Set[str]] = None,
+    ) -> List[DetectedEntity]:
         """spaCy over every block, plus a normal-case reading of blocks that contain capitals."""
         items = list(blocks.items())
         caps_items = [(bid, t) for bid, t in items if needs_caps_pass(t)]
@@ -465,10 +477,15 @@ class DetectionEngine:
                 if ent.label_ != "PERSON" and any(_overlaps((ent.start_char, ent.end_char), r) for r in roles) \
                         and not has_org_indicator(ent.text):
                     continue                                  # 'met Imogen' (GPE), 'Morgan said' (ORG): the role wins
+                if ner_places is not None and ent.label_ in ("GPE", "LOC"):
+                    place = _strip_possessive(re.sub(r"\s*\([^)]*\)?", "", ent.text).strip()).lower()
+                    if place:
+                        ner_places.add(place)
                 for seg_text, seg_start in self._split_lines(original[ent.start_char:ent.end_char], ent.start_char):
                     clean = re.sub(r"\s*\([^)]*\)?", "", seg_text)
                     clean = re.sub(r"^[•\-\*\s|:]+|[•\-\*\s|:]+$", "", clean).strip()
-                    if len(clean) < 2 or clean.islower() or re.fullmatch(r"[\d.\s\-_/]+", clean) or re.match(r"^\d+\.\d+", clean):
+                    is_multi_lower_person = clean.islower() and ent.label_ == "PERSON" and len(clean.split()) >= 2
+                    if len(clean) < 2 or (clean.islower() and not is_multi_lower_person) or re.fullmatch(r"[\d.\s\-_/]+", clean) or re.match(r"^\d+\.\d+", clean):
                         continue
                     ent_tokens = [t for t in ent if not t.is_space]
                     if ent_tokens and all(
@@ -504,13 +521,14 @@ class DetectionEngine:
                                     or all(w.lower() in doc_lower_words or w.lower() in LABEL_WORDS for w in words):
                                 continue
                         full = len(clean.split()) >= 2
-                        cand = _entity(bid, s, e, clean, "PERSON", 0.92 if full else 0.70, "confident" if full else "uncertain")
+                        if clean.islower():
+                            cand = _entity(bid, s, e, clean, "PERSON", 0.75, "uncertain")
+                        else:
+                            cand = _entity(bid, s, e, clean, "PERSON", 0.92 if full else 0.70, "confident" if full else "uncertain")
                     elif ent.label_ in ("ORG", "FAC"):
                         if STREET_SUFFIX.search(clean) or "national insurance" in low:
                             continue
-                        if re.match(r"^(?:Gmail|Outlook|Yahoo(?:\s+Mail)?|Apple\s+Mail|Thunderbird|Webmail)\s*[-–—]", clean, re.IGNORECASE):
-                            continue
-                        if clean.isupper() and re.search(r"memorandum|obligations|compliance|settlement|agreement", low):
+                        if clean.isupper() and len(clean.split()) >= 2 and not has_org_indicator(clean):
                             continue
                         words = clean.split()
                         titled = words[0].strip(".,").lower() in TITLE_GENDER
@@ -556,7 +574,15 @@ class DetectionEngine:
         kept = []
         for c in cands:
             spans = public.get(c.block_id, [])
-            if not spans or c.type in PATTERNS:
+            if not spans:
+                kept.append(c)
+                continue
+            if c.type in ("REFERENCE", "MATTER_REF"):
+                if any(s[0] <= c.start and c.end <= s[1] for s in spans):
+                    continue
+                kept.append(c)
+                continue
+            if c.type in PATTERNS:
                 kept.append(c)
                 continue
             if c.id in ner_ids or c.type == "ORGANISATION":
@@ -641,7 +667,8 @@ class DetectionEngine:
             rx = re.compile(rf"(?<!\w)(?i:{re.escape(seed)})[ \t]+([a-zà-ÿ]{{2,}}(?:-[a-zà-ÿ]{{2,}})?)(?!\w)")
             for bid, text in blocks.items():
                 for m in rx.finditer(text):
-                    if any(_overlaps(m.span(), (c.start, c.end)) for c in cands if c.block_id == bid):
+                    overlapping = [c for c in cands if c.block_id == bid and _overlaps(m.span(), (c.start, c.end))]
+                    if any(c.type != "PERSON" or (c.start <= m.start() and m.end() <= c.end) for c in overlapping):
                         continue
                     second = m.group(1).lower()
                     if (
@@ -662,9 +689,19 @@ class DetectionEngine:
                     tok = next((t for t in doc if t.idx <= m.start(1) < t.idx + len(t.text)), None)
                     if tok is not None and tok.pos_ not in ("PROPN", "NOUN"):
                         continue
-                    ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.88, "confident")
-                    parsed[ent.id] = parse_person(ent.text)
-                    added.append(ent)
+                    if overlapping:
+                        target = overlapping[0]
+                        target.start = min(target.start, m.start())
+                        target.end = max(target.end, m.end())
+                        target.text = text[target.start:target.end]
+                        target.surface_forms = [target.text]
+                        target.tier = "confident"
+                        target.confidence = max(target.confidence, 0.88)
+                        parsed[target.id] = parse_person(target.text)
+                    else:
+                        ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.88, "confident")
+                        parsed[ent.id] = parse_person(ent.text)
+                        added.append(ent)
         return added
 
     def _drop_ordinary_words(self, cands: List[DetectedEntity], ner_ids: Set[str], parsed: Dict[str, PersonName],
@@ -913,12 +950,16 @@ class DetectionEngine:
         return out
 
     @staticmethod
-    def _org_aliases(blocks: Dict[str, str], cands: List[DetectedEntity]) -> List[DetectedEntity]:
-        """'Halden' wherever 'Halden Logistics Ltd' was found."""
+    def _org_aliases(
+        blocks: Dict[str, str],
+        cands: List[DetectedEntity],
+        ner_places: Set[str] = frozenset(),
+    ) -> List[DetectedEntity]:
+        """'Halden' wherever 'Halden Logistics Ltd' was found, unless NER tagged that stem as a place (GPE/LOC)."""
         stems = {org_stem(c.text) for c in cands if c.type == "ORGANISATION" and has_org_indicator(c.text)}
         out = []
         for stem in stems:
-            if len(stem) < 3 or stem.lower() in FUNCTION_WORDS:
+            if len(stem) < 3 or stem.lower() in FUNCTION_WORDS or stem.lower() in ner_places:
                 continue
             for bid, text in blocks.items():
                 for m in name_occurrences(text, stem):
@@ -948,8 +989,8 @@ class DetectionEngine:
                    deceased_spans: Optional[Dict[str, List[Tuple[int, int]]]] = None) -> List[DetectedEntity]:
         """
         Mask every other occurrence of each detected value with the same placeholder. Without
-        this, NER tags 'IHS' in two places and misses three, and the outbound gate then blocks on
-        the three it can see (lawyer test, IHS email).
+        this, NER may tag an acronym or name in some places and miss others, and the outbound
+        gate then blocks on the unmasked occurrences.
         """
         taken: Dict[str, List[Tuple[int, int]]] = {}
         for e in kept:
