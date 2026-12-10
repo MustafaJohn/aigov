@@ -37,8 +37,6 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
   const [viewMode, setViewMode] = useState<'formatted' | 'clean' | 'comparison'>(hasFormattedPreview ? 'formatted' : 'clean');
 
   const redactedText = compileProtectedDocument(blocks, entities, false);
-  const activeCount = entities.filter((e) => e.is_active).length;
-  const unmaskedCount = entities.length - activeCount;
   const visibleBlocks = blocks.filter((b) => b.visibility === 'visible');
 
   const handleCopy = () => {
@@ -88,24 +86,11 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
         aria-labelledby="assurance-heading"
         className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-seal-line bg-seal-tint px-4 py-3"
       >
-        <div className="flex gap-3">
-          <ShieldCheck aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-seal" />
-          <div>
-            <h2 id="assurance-heading" className="text-[15px] font-semibold text-seal-strong">
-              This is exactly what an AI model would receive
-            </h2>
-            <p className="text-sm text-ink">
-              {activeCount} item{activeCount === 1 ? '' : 's'} masked
-              {unmaskedCount > 0 ? (
-                <>
-                  , <strong className="font-semibold text-caution">{unmaskedCount} left as written</strong> by your choice
-                </>
-              ) : (
-                ''
-              )}
-              . The outbound guard checks it again when you send.
-            </p>
-          </div>
+        <div className="flex items-center gap-3">
+          <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-seal" />
+          <h2 id="assurance-heading" className="text-[15px] font-semibold text-seal-strong">
+            This is exactly what an AI model would receive
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onBackToReview && (
