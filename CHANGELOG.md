@@ -4,6 +4,25 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - UI/UX redesign: custody rail, privacy-state colours, accessible workspace (Rishi)
+- **Decision:** Rebuilt the frontend around the document's chain of custody. A rail under the top bar shows Upload → Review → Protected copy → **outbound guard on the firm boundary** → Ask AI → Restore in your browser, and every screen uses one colour language for privacy state: ochre for original personal data that stays inside the firm, teal for placeholders that may leave it, violet for items the solicitor added, amber for anything that needs a decision. Frontend only: no backend, API, schema or data-shape changes.
+- **Reason:** The old Notion-style UI duplicated navigation (sidebar and tabs), used emoji as icons, hid the guard state, and did not show clearly what leaves the firm. Several controls were mouse-only (clickable highlights, modals without focus handling), and the review screen dropped line breaks. Two UI/UX skills were added to guide the work.
+- **Key Changes:**
+  - `.claude/skills/frontend-design` (Anthropic, Apache-2.0, copied unmodified) and `.claude/skills/ui-ux-pro-max` (nextlevelbuilder, MIT, SKILL.md and markdown references only; its scripts and data were left out on purpose).
+  - `frontend/app/globals.css`, `layout.tsx`: Tailwind v4 design tokens (privacy-state palette, radii, shadows), Public Sans for the UI, Source Serif 4 for document text, IBM Plex Mono for placeholder tokens, global focus ring, reduced-motion support. `layout.tsx` no longer uses the generated `LayoutProps` type, which fixes the known `tsc` error on `main`.
+  - `frontend/components/ui.tsx` (new): Button, IconButton (an accessible name is required), Badge, Token, ProtectedText, Panel, Segmented (radio group), Dialog (focus trap, Escape, focus returns to the opener), shared input styles and entity-type labels.
+  - `frontend/components/CustodyRail.tsx` (new): workflow steps with the guard state (`AI blocked` / `Review needed` / `Clear to send`) derived from the existing `gatePassed` logic. Ask AI stays disabled until the guard is clear.
+  - Every screen redesigned: intake (plain-language promise and "what happens to your document"), review (serif document, highlights are keyboard buttons with `aria-pressed`, line breaks kept, mask/unmask switches, uncertain-items gate first, hidden-sections option shown), protected copy (an "exactly what AI receives" assurance plus a compare view), Ask AI (provider radio cards, "What the AI sees", answers restored in the browser by default), detected items table, notes, export (files containing personal data are labelled), Quick ask drawer.
+  - Behaviour fixes inside the frontend: the Quick ask drawer now shows a locked state when the gate is closed and restores names in its answers using `lib/restore.ts`; case notes open from the sidebar and work without a document; the sidebar is an overlay on small screens; placeholder chips now match multi-word types such as `[NI NUMBER 1]`.
+  - `frontend/components/Header.tsx` removed (unused). `frontend/lib/types.ts`: lint comment only, no type change.
+- **Verification:**
+  - Backend tests (run unchanged): 211 passed. `tests/eval.py` passed. `tests/eval_ingestion.py`: 42/56, the 14 failures are the known OCR checks on a machine without Tesseract.
+  - `npm run lint`: clean. `npx tsc --noEmit`: clean, including `layout.tsx`.
+  - Checked in the browser against the local API using synthetic documents only (`syntheticSamples.ts` and a synthetic meeting note): upload, review, keyboard unmask, select-to-mask popover, uncertain-item gate locking Ask AI and Quick ask, then unlocking, protected copy, compare view, detected items, notes, export dialog, Quick ask drawer, and 390px mobile. Before/after screenshots were captured at 1440px and 390px.
+  - Not verified: a full AI round trip with a real provider (no API keys on this machine, and the UI hides the demo tier), so restored answers were not seen in the browser.
+
+---
+
 ## [2026-12-10] - Server-side outbound guard blocks by default; Claude Code project setup (Rishi)
 - **Decision:** `/api/llm/summarize` now blocks a request whenever the outbound guard finds client data still visible, unless an operator explicitly sets `ENABLE_OUTBOUND_GUARD=false`. Added shared project instructions and tooling so each task can run in its own short Claude Code session.
 - **Reason:** Blocking was opt-in (`ENABLE_OUTBOUND_GUARD` defaulted to false and was missing from `.env.example`), so a direct API call with a client's name in the instruction reached the AI even though the UI gate would have stopped it. That contradicted the fail-closed, Privacy by Design principle. Separately, project rules lived in a gitignored file and in long chat histories, so every new session had to be re-briefed.

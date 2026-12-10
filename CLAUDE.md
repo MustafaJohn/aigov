@@ -79,6 +79,5 @@ A single test file: `backend/venv/bin/python -m pytest tests/test_llm_dispatch.p
 
 ## Known issues
 
-- `frontend/app/layout.tsx` has a `LayoutProps` type error that already fails `tsc` on `main`.
 - `DEVELOPER_GUIDE.md` predates the `llm/` dispatch and audit modules; trust this file and the code
   where they differ.
