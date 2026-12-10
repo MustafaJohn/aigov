@@ -1,14 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Columns2, Copy, Download, FileText, Lock, ShieldCheck } from 'lucide-react';
-import { Block, DetectedEntity } from '../lib/types';
-import { compileProtectedDocument, generateProtectedBlockText, downloadTextFile } from '../lib/restore';
+import { ArrowLeft, ArrowRight, Check, Columns2, Copy, Download, FileText, Loader2, Lock, ShieldCheck } from 'lucide-react';
+import { Block, DetectedEntity, LegalNote } from '../lib/types';
+import { compileProtectedDocument, downloadProcessedDocument, generateProtectedBlockText } from '../lib/restore';
 import { Button, cx, ProtectedText, Segmented } from './ui';
 
 interface RedactedOnlyViewProps {
   blocks: Block[];
   entities: DetectedEntity[];
+  notes?: LegalNote[];
+  includeHidden?: boolean;
   documentName?: string;
   onProceedToAI?: () => void;
   onBackToReview?: () => void;
@@ -19,6 +21,8 @@ interface RedactedOnlyViewProps {
 export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
   blocks,
   entities,
+  notes = [],
+  includeHidden = false,
   documentName = 'document',
   onProceedToAI,
   onBackToReview,
@@ -27,6 +31,8 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
 }) => {
   const [copied, setCopied] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'clean' | 'comparison'>('clean');
+  const [exportingFormat, setExportingFormat] = useState<'docx' | 'pdf' | 'txt' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const redactedText = compileProtectedDocument(blocks, entities, false);
   const activeCount = entities.filter((e) => e.is_active).length;
@@ -39,8 +45,26 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownload = () => {
-    downloadTextFile(redactedText, `redacted-${documentName}.txt`);
+  // Placeholders stay in; saved case notes are added as annotations. Built by the gateway server.
+  const handleDownload = async (format: 'docx' | 'pdf' | 'txt') => {
+    setExportError(null);
+    setExportingFormat(format);
+    try {
+      await downloadProcessedDocument({
+        filename: documentName,
+        format,
+        redactionMode: 'restorable',
+        includeHidden,
+        includeAnnotations: true,
+        blocks,
+        entities,
+        notes,
+      });
+    } catch (err: unknown) {
+      setExportError((err instanceof Error && err.message) || 'The file could not be generated.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const renderOriginalBlockText = (block: Block) => {
@@ -138,11 +162,35 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
           >
             <span aria-live="polite">{copied ? 'Copied' : 'Copy text'}</span>
           </Button>
-          <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} onClick={handleDownload}>
-            Download .txt
-          </Button>
+          <div role="group" aria-label="Download protected copy" className="flex items-center gap-0.5">
+            {(['docx', 'pdf', 'txt'] as const).map((fmt) => (
+              <Button
+                key={fmt}
+                size="sm"
+                variant="ghost"
+                disabled={exportingFormat !== null}
+                aria-busy={exportingFormat === fmt}
+                title={`Download the protected copy with case notes as .${fmt}`}
+                icon={
+                  exportingFormat === fmt ? (
+                    <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )
+                }
+                onClick={() => handleDownload(fmt)}
+              >
+                .{fmt}
+              </Button>
+            ))}
+          </div>
         </div>
       </div>
+      {exportError && (
+        <p role="alert" className="-mt-2 text-sm text-danger">
+          {exportError}
+        </p>
+      )}
 
       {viewMode === 'clean' ? (
         <div className="rounded-lg border border-line bg-vellum px-3 py-6 sm:px-8 sm:py-10">

@@ -115,8 +115,8 @@ CASES = [
             "Company number 09876543. ISBN 9780140449136. Batch 20261014. Paid £2,070.00 on 14/10/2026. "
             "Sort code 20-32-06, account 43918265. Claim No. KB-2026-000123. Between 2019 and 2020. "
             "Section 43B of the Employment Rights Act 1996. (OJ 1995 L 281, p. 31). Paragraphs 12-14 and 101-105."),
-         must_mask=["43918265", "20-32-06"],
-         must_not_mask=["09876543", "9780140449136", "20261014", "14/10/2026", "2019", "1996", "281", "101-105"]),
+         must_mask=["43918265", "20-32-06", "09876543"],
+         must_not_mask=["9780140449136", "20261014", "14/10/2026", "2019", "1996", "281", "101-105"]),
 
     # ---------------- Behaviour fixed in PR5, must not regress ----------------
     dict(name="pr5_reclassified_person", text="Marcus Sterling (Executive) signed. Halden Logistics Ltd employs Marcus Sterling.",
@@ -129,6 +129,20 @@ CASES = [
          must_mask=["+44 (0) 20 7946 0958", "20-45-12", "12345678"], must_not_mask=["12 03 26"]),
     dict(name="pr5_common_words", text="Rose Grant gave evidence. Prices rose after the grant was made. Grant of probate followed.",
          must_mask=["Rose Grant"], must_not_mask=["rose", "grant"]),
+
+    # ---------------- Names spaCy's small model misses or mislabels; found by grammatical role ----------------
+    dict(name="attendance_note_first_names",
+         text="Meeting note. Spoke with Harper about the claim; Morgan said the deadline is Friday. Call Rowan Ashby later.",
+         must_mask=["Harper", "Morgan", "Rowan Ashby"], must_not_mask=["Meeting", "Friday", "Call"]),
+    dict(name="first_names_labelled_as_places",
+         text="I met Imogen on Tuesday and she said Theo had already emailed Priya. Imogen will call back.",
+         must_mask=["Imogen", "Theo", "Priya"], must_not_mask=["Tuesday"]),
+    dict(name="first_name_object_of_request",
+         text="Please ask Saoirse to send the bundle to Rowan Ashby by noon. Saoirse has the index.",
+         must_mask=["Saoirse", "Rowan Ashby"], must_not_mask=["Please", "noon"]),
+    dict(name="contact_verbs_not_places_or_days",
+         text="We met in Leicester on Monday and wrote to the Council in March. Call the office in London.",
+         must_mask=[], must_not_mask=["Leicester", "Monday", "March", "London"]),
 ]
 
 # Placeholder text each entity type should produce, and pairs that must share a placeholder.
@@ -140,6 +154,7 @@ SAME_PERSON = [
     ("defined_term", "Ashworth Care Homes Limited", "Ashworth"),
     ("possessive", "P. Smith", "Peter Smith"),
     ("name_of_address", "Oluwaseun Adeyemi", "Oluwaseun Adeyemi"),
+    ("attendance_note_first_names", "Rowan Ashby", "Rowan Ashby"),
 ]
 DIFFERENT_PEOPLE = [("relative_is_other_person", "Mrs Vance", "Jonathan Vance"), ("possessive", "Peter Smith", "John Smith"),
                     ("spouses", "Mrs Hale", "Daniel Hale"), ("surname_first", "SMITH, John", "PATEL, Meena")]

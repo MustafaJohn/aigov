@@ -29,13 +29,13 @@ from typing import Dict, List, Optional, Set, Tuple
 from app.models import DocumentIR, DetectedEntity, DetectionResult
 from app.detector.spacy_loader import get_nlp
 from app.detector.names import (
-    TITLE_GENDER, PersonName, has_org_indicator, is_all_caps, lowercase_words,
+    TITLE_GENDER, ORDINARY_NAME_WORDS, PersonName, has_org_indicator, is_all_caps, lowercase_words,
     name_occurrences, org_stem, parse_person, person_forms, NAME_TOKEN,
 )
 from app.detector.patterns import (
     PATTERNS, PLACEHOLDER_PREFIX, PERSON_TITLES_REGEX, PARTICLE_NAME_REGEX, SURNAME_FIRST_REGEX,
     COMPANY_REGEX, BANK_REGEX, PUBLIC_LEGAL_REFERENCE_REGEX, PUBLIC_INSTITUTION_REGEX,
-    GLOSSED_PUBLIC_BODY_REGEX, CITED_CASE_NAME_REGEX, DECEASED_PERSON_REGEX,
+    GLOSSED_PUBLIC_BODY_REGEX, CITED_CASE_NAME_REGEX, DECEASED_PERSON_REGEX, classify_gdpr_category,
 )
 
 # A NER span containing one of these whole words is a court, venue or standard clause heading
@@ -58,8 +58,19 @@ LABEL_WORDS = {"attendance", "note", "tel", "telephone", "email", "e-mail", "pho
                # email/memo header labels
                "from", "to", "subject", "re", "fw", "fwd", "cc", "bcc", "sent", "received"}
 STRUCTURED_CONFIDENCE_1 = {"NI_NUMBER", "SORT_CODE", "ACCOUNT_NUMBER", "CREDIT_CARD", "UK_POSTCODE", "EMAIL", "DRIVING_LICENCE"}
+COMPOSITE_PROSE_PATTERNS = {"INDIRECT_IDENTIFIER", "BUSINESS_INFO", "OPINION_ALLEGATION", "PERSONAL_ATTRIBUTE"}
+HIGH_PRIORITY_STRUCTURED = set(PATTERNS.keys()) - COMPOSITE_PROSE_PATTERNS
 FUNCTION_WORDS = {"the", "your", "our", "their", "and", "for", "with", "from", "this", "that", "into", "onto", "upon"}
 CORPORATE_ACRONYMS = {"LLP", "PLC", "LTD", "LLC", "INC"}
+
+_LOWER_TITLE_NAME_RE = re.compile(
+    r"\b(?:mr|mrs|ms|miss|dr|prof)\.?\s+([a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:\s+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){0,2})\b"
+)
+_LOWER_ROLE_NAME_RE = re.compile(
+    r"(?i:\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Partner|Director|Witness|"
+    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by)\b)"
+    r"[ \t]*[:\-–][ \t]*([a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:\s+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){1,2})\b"
+)
 
 # "WITNESS STATEMENT OF MEENA PATEL"
 CAPS_HEADING_REGEX = re.compile(r"\b(?:STATEMENT|AFFIDAVIT|DEED|MEMORANDUM)\s+OF\s+([A-Z]{2,}(?:\s+[A-Z]{2,}){1,2})\b")
@@ -76,7 +87,95 @@ PARENTHETICAL_ROLE_REGEX = re.compile(
     rf"({_ROLE_NAME})[ \t]*\((?:Executive|Employee|Director|Partner|Witness|Client|Claimant|Respondent|Defendant)\)"
 )
 NON_PERSON_ROLE_WORDS = {"human", "resources", "team", "department", "division", "not", "provided", "applicable",
-                         "unknown", "none", "corporate", "commercial", "litigation", "finance", "legal"}
+                         "unknown", "none", "corporate", "commercial", "litigation", "finance", "legal",
+                         "reception", "accounts", "admin", "support", "payroll", "compliance", "management", "security",
+                         "facilities", "operations", "sales", "marketing", "procurement", "it", "hr"}
+
+def _verb_forms(*bases: str) -> Set[str]:
+    """'call' -> call, calls, called, calling (the pipeline runs without a lemmatizer)."""
+    out: Set[str] = set()
+    for b in bases:
+        stem = b[:-1] if b.endswith("e") else b
+        out |= {b, b + "s", stem + "ed", stem + "ing"}
+    return out
+
+
+# Grammatical slots that only a person fills. spaCy's small model often misses a bare first name
+# or a full name it has not seen ('Harper', 'Rowan Ashby'), or labels it a place or organisation
+# ('met Imogen' -> GPE, 'Morgan said' -> ORG). Its parse is still right, so the role decides.
+# Subject of a verb of speech or thought: 'Morgan said', 'Harper confirmed'
+PERSON_SUBJECT_VERBS = _verb_forms(
+    "say", "tell", "speak", "explain", "confirm", "agree", "ask", "reply", "state", "admit", "deny",
+    "complain", "insist", "allege", "testify", "recall", "remember", "believe", "think", "feel", "mention",
+    "email", "phone", "call", "telephone", "text", "resign", "attend", "instruct", "apologise", "apologize",
+) | {"said", "told", "spoke", "spoken", "thought", "felt", "rang", "wrote", "written", "met", "says"}
+# Object of a verb of contact: 'Call Rowan Ashby', 'met Imogen', 'emailed Priya', 'ask Saoirse'
+PERSON_OBJECT_VERBS = _verb_forms(
+    "call", "phone", "telephone", "ring", "email", "text", "ask", "tell", "contact", "instruct", "advise",
+    "interview", "remind", "thank", "inform", "chase", "introduce", "meet", "message", "cc", "copy", "brief",
+) | {"met", "told", "rang", "copied", "ccd", "cc'd"}
+# Object of a preposition after a verb or noun of contact: 'spoke with Harper', 'wrote to Rowan Ashby',
+# 'heard from Theo', 'a call from Priya'
+PERSON_PREP_HEADS = {
+    "with": _verb_forms("speak", "talk", "meet", "agree", "chat", "liaise") | {"spoke", "spoken", "met", "meeting", "call", "conversation", "discussion"},
+    "to": _verb_forms("speak", "talk", "write", "send", "email", "explain", "say", "forward", "hand", "give", "report",
+                      "complain", "introduce", "reply", "pass") | {"spoke", "spoken", "wrote", "written", "sent", "said", "gave", "given", "letter", "email", "message"},
+    "from": _verb_forms("hear", "receive") | {"heard", "call", "email", "letter", "message", "text", "note", "visit"},
+}
+_CALENDAR_WORD = re.compile(
+    r"^(?:mon|tues|wednes|thurs|fri|satur|sun)day$|^(?:january|february|march|april|may|june|july|august|september|october|november|december)$",
+    re.IGNORECASE)
+_NON_NAME_ENTS = {"DATE", "TIME", "MONEY", "PERCENT", "QUANTITY", "ORDINAL", "CARDINAL", "LAW", "NORP", "LANGUAGE", "EVENT", "WORK_OF_ART", "PRODUCT"}
+
+
+def _title_case_word(w: str) -> bool:
+    return len(w) >= 2 and w[0].isupper() and any(c.islower() for c in w[1:])
+
+
+def person_role_spans(doc) -> List[Tuple[int, int]]:
+    """
+    Character spans of proper nouns that fill a person-only slot in the parse (see the verb sets
+    above). The span is the noun plus the proper-noun compounds before it ('Rowan Ashby'). Words in
+    capitals, calendar words, labels and spans with an organisation word are never returned.
+    """
+    spans: List[Tuple[int, int]] = []
+    for tok in doc:
+        if tok.dep_ in ("compound", "flat") and tok.head.pos_ == "PROPN":
+            continue                                            # the head of the name decides
+        head = tok.head
+        role = False
+        if tok.dep_ in ("nsubj", "nsubjpass") and head.lower_ in PERSON_SUBJECT_VERBS:
+            role = True
+        elif tok.dep_ in ("dobj", "dative", "iobj") and head.lower_ in PERSON_OBJECT_VERBS:
+            role = True
+        elif tok.dep_ == "pobj" and head.dep_ == "prep" and head.lower_ in PERSON_PREP_HEADS \
+                and head.head.lower_ in PERSON_PREP_HEADS[head.lower_]:
+            role = True
+        if not role:
+            continue
+        # Mid-sentence capitals mark a name even when the tagger says NOUN; at a sentence start only PROPN does
+        if tok.pos_ != "PROPN" and not (tok.pos_ == "NOUN" and not tok.is_sent_start):
+            continue
+        if any(c.dep_ in ("det", "poss") for c in tok.children):
+            continue                                            # 'the Company agreed', 'our Client said': a role, not a name
+        name = [tok]
+        i = tok.i - 1
+        while i >= 0 and doc[i].pos_ == "PROPN" and doc[i].dep_ in ("compound", "flat") and doc[i].head.i in {t.i for t in name}:
+            name.insert(0, doc[i])
+            i -= 1
+        words = [t.text for t in name]
+        if not all(_title_case_word(w) for w in words) or any(t.is_stop for t in name):
+            continue
+        if any(_CALENDAR_WORD.match(w) or w.lower() in LABEL_WORDS or w.lower() in NON_PERSON_ROLE_WORDS for w in words):
+            continue
+        if any(t.ent_type_ in _NON_NAME_ENTS for t in name):
+            continue
+        text = doc.text[name[0].idx:name[-1].idx + len(name[-1].text)]
+        if has_org_indicator(text) or PUBLIC_VENUE_OR_CLAUSE.search(text):
+            continue
+        spans.append((name[0].idx, name[-1].idx + len(name[-1].text)))
+    return spans
+
 
 _CAPS_WORD = re.compile(r"(?<![\w'’-])[A-ZÀ-Þ][A-ZÀ-Þ'’\-]+(?![\w'’-])")
 
@@ -183,6 +282,7 @@ class DetectionEngine:
         cands = self._drop_public(cands, public, ner_ids)
         cands = self._drop_deceased(cands, deceased_spans, deceased_names)
         parsed = self._reclassify_orgs_as_people(cands)
+        cands += self._expand_lowercase_names(blocks, cands, parsed, public, deceased_spans)
         cands = self._drop_ordinary_words(cands, ner_ids, parsed, doc_lower_words, blocks)
 
         clusters, assignment = self._cluster_people(cands, parsed, blocks)
@@ -198,9 +298,18 @@ class DetectionEngine:
 
         kept.sort(key=lambda e: (block_order.get(e.block_id, 0), e.start))
         counts: Dict[str, int] = {}
+        gdpr_summary: Dict[str, int] = {}
         for e in kept:
+            e.gdpr_category = classify_gdpr_category(e.type, e.text)
             counts[e.type] = counts.get(e.type, 0) + 1
-        return DetectionResult(doc_id=doc_ir.doc_id, entities=kept, total_entities=len(kept), entities_by_type=counts)
+            gdpr_summary[e.gdpr_category] = gdpr_summary.get(e.gdpr_category, 0) + 1
+        return DetectionResult(
+            doc_id=doc_ir.doc_id,
+            entities=kept,
+            total_entities=len(kept),
+            entities_by_type=counts,
+            gdpr_summary=gdpr_summary,
+        )
 
     # ------------------------------------------------------------------------------------------
     # 1. Public spans
@@ -275,7 +384,8 @@ class DetectionEngine:
                 value = text[s:e]
                 if p.get("validate") and not p["validate"](value):
                     continue
-                out.append(_entity(bid, s, e, value, p_name, 1.0 if p_name in STRUCTURED_CONFIDENCE_1 else 0.95))
+                conf = 1.0 if p_name in STRUCTURED_CONFIDENCE_1 else (0.90 if p_name in COMPOSITE_PROSE_PATTERNS else 0.96)
+                out.append(_entity(bid, s, e, value, p_name, conf))
         return out
 
     def _rule_based(self, bid: str, text: str, original: str) -> List[DetectedEntity]:
@@ -309,6 +419,20 @@ class DetectionEngine:
         for m in PARENTHETICAL_ROLE_REGEX.finditer(text):
             if not any(w.lower() in NON_PERSON_ROLE_WORDS for w in m.group(1).split()):
                 add(m.start(1), m.end(1), "PERSON", 0.90)
+        for m in _LOWER_TITLE_NAME_RE.finditer(original):
+            words = m.group(1).split()
+            if words and not any(
+                self.nlp.vocab[w].is_stop or w in LABEL_WORDS or w in FUNCTION_WORDS or w in NON_PERSON_ROLE_WORDS
+                for w in words
+            ) and not all(w in ORDINARY_NAME_WORDS for w in words):
+                add(m.start(), m.end(), "PERSON", 0.85)
+        for m in _LOWER_ROLE_NAME_RE.finditer(original):
+            words = m.group(1).split()
+            if len(words) >= 2 and not any(
+                self.nlp.vocab[w].is_stop or w in LABEL_WORDS or w in FUNCTION_WORDS or w in NON_PERSON_ROLE_WORDS
+                for w in words
+            ):
+                add(m.start(1), m.end(1), "PERSON", 0.80, "uncertain")
         return out
 
     def _ner(self, blocks: Dict[str, str], ner_ids: Set[str], doc_lower_words: Set[str]) -> List[DetectedEntity]:
@@ -321,9 +445,26 @@ class DetectionEngine:
 
         for idx, ((bid, original), doc) in enumerate(zip(items + caps_items, docs)):
             from_caps_pass = idx >= len(items)
+            # A multi-word ORG/place label ('Companies House') is more reliable than the role, so it
+            # stands; a one-word label on a name ('Morgan' -> ORG, 'Imogen' -> GPE) gives way.
+            roles = [] if from_caps_pass else [
+                r for r in person_role_spans(doc)
+                if not any(ent.label_ != "PERSON" and len(ent) >= 2 and _overlaps((ent.start_char, ent.end_char), r) for ent in doc.ents)
+            ]
+            for s, e in roles:
+                if any(ent.label_ == "PERSON" and ent.start_char <= s and e <= ent.end_char for ent in doc.ents):
+                    continue                                  # spaCy already has this person
+                text = original[s:e]
+                full = len(text.split()) >= 2
+                cand = _entity(bid, s, e, text, "PERSON", 0.88 if full else 0.75, "confident" if full else "uncertain")
+                ner_ids.add(cand.id)
+                out.append(cand)
             for ent in doc.ents:
                 if from_caps_pass and ent.label_ != "PERSON":
                     continue
+                if ent.label_ != "PERSON" and any(_overlaps((ent.start_char, ent.end_char), r) for r in roles) \
+                        and not has_org_indicator(ent.text):
+                    continue                                  # 'met Imogen' (GPE), 'Morgan said' (ORG): the role wins
                 for seg_text, seg_start in self._split_lines(original[ent.start_char:ent.end_char], ent.start_char):
                     clean = re.sub(r"\s*\([^)]*\)?", "", seg_text)
                     clean = re.sub(r"^[•\-\*\s|:]+|[•\-\*\s|:]+$", "", clean).strip()
@@ -457,6 +598,74 @@ class DetectionEngine:
                     c.type = "PERSON"
                     parsed[c.id] = p
         return parsed
+
+    def _expand_lowercase_names(
+        self,
+        blocks: Dict[str, str],
+        cands: List[DetectedEntity],
+        parsed: Dict[str, PersonName],
+        public: Dict[str, List[Tuple[int, int]]],
+        deceased_spans: Dict[str, List[Tuple[int, int]]],
+    ) -> List[DetectedEntity]:
+        """
+        Recover mixed-case or all-lowercase full names when a distinctive single-token person name
+        was already identified (e.g. 'Arther' identified -> 'arther bell' also recovered as PERSON).
+        Validates the trailing surname token with spaCy POS tags to avoid verbs/stopwords.
+        """
+        seeds: Set[str] = set()
+        for c in cands:
+            if c.type != "PERSON":
+                continue
+            p = parsed.get(c.id) or parse_person(c.text)
+            for tok in (p.first, p.surname, p.clean if len(c.text.split()) == 1 else None):
+                if not tok:
+                    continue
+                low = tok.strip().lower()
+                if (
+                    len(low) >= 3
+                    and " " not in low
+                    and low not in ORDINARY_NAME_WORDS
+                    and low not in LABEL_WORDS
+                    and low not in FUNCTION_WORDS
+                    and low not in NON_PERSON_ROLE_WORDS
+                    and not self.nlp.vocab[low].is_stop
+                ):
+                    seeds.add(tok.strip())
+
+        if not seeds:
+            return []
+
+        added: List[DetectedEntity] = []
+        docs_cache: Dict[str, object] = {}
+        for seed in sorted(seeds, key=len, reverse=True):
+            rx = re.compile(rf"(?<!\w)(?i:{re.escape(seed)})[ \t]+([a-zà-ÿ]{{2,}}(?:-[a-zà-ÿ]{{2,}})?)(?!\w)")
+            for bid, text in blocks.items():
+                for m in rx.finditer(text):
+                    if any(_overlaps(m.span(), (c.start, c.end)) for c in cands if c.block_id == bid):
+                        continue
+                    second = m.group(1).lower()
+                    if (
+                        second in LABEL_WORDS
+                        or second in FUNCTION_WORDS
+                        or second in NON_PERSON_ROLE_WORDS
+                        or self.nlp.vocab[second].is_stop
+                    ):
+                        continue
+                    if any(_overlaps(m.span(), s) for s in public.get(bid, [])):
+                        continue
+                    if any(_overlaps(m.span(), s) for s in deceased_spans.get(bid, [])):
+                        continue
+                    doc = docs_cache.get(bid)
+                    if doc is None:
+                        doc = self.nlp(text)
+                        docs_cache[bid] = doc
+                    tok = next((t for t in doc if t.idx <= m.start(1) < t.idx + len(t.text)), None)
+                    if tok is not None and tok.pos_ not in ("PROPN", "NOUN"):
+                        continue
+                    ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.88, "confident")
+                    parsed[ent.id] = parse_person(ent.text)
+                    added.append(ent)
+        return added
 
     def _drop_ordinary_words(self, cands: List[DetectedEntity], ner_ids: Set[str], parsed: Dict[str, PersonName],
                              doc_lower_words: Set[str], blocks: Dict[str, str]) -> List[DetectedEntity]:
@@ -799,7 +1008,7 @@ class DetectionEngine:
         result: List[DetectedEntity] = []
         for block_id, ents in by_block.items():
             text = block_texts.get(block_id, "")
-            structured = [e for e in ents if e.type in PATTERNS]
+            structured = [e for e in ents if e.type in HIGH_PRIORITY_STRUCTURED]
             cleaned: List[DetectedEntity] = []
             for ent in ents:
                 if ent.type in PATTERNS:
@@ -814,7 +1023,14 @@ class DetectionEngine:
                         ent.end, ent.text = ent.start + len(trimmed), trimmed
                         cleaned.append(ent)
 
-            cleaned.sort(key=lambda x: (x.start, 0 if x.type in PATTERNS else 1, -x.confidence, -(x.end - x.start)))
+            def _prio(x: DetectedEntity) -> int:
+                if x.type in HIGH_PRIORITY_STRUCTURED:
+                    return 0
+                if x.type not in PATTERNS:
+                    return 1
+                return 2
+
+            cleaned.sort(key=lambda x: (x.start, _prio(x), -x.confidence, -(x.end - x.start)))
             merged: List[DetectedEntity] = []
             for ent in cleaned:
                 if not merged or ent.start >= merged[-1].end:
@@ -822,7 +1038,7 @@ class DetectionEngine:
                     continue
                 prev = merged[-1]
                 if ent.end <= prev.end:                                   # enclosed
-                    if ent.type in PATTERNS and prev.type not in PATTERNS:
+                    if _prio(ent) < _prio(prev):
                         merged[-1] = ent
                     elif ent.confidence > prev.confidence and (ent.start, ent.end) == (prev.start, prev.end):
                         merged[-1] = ent

@@ -2,9 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { Check, Copy, Download, Loader2, Lock, MessageSquareText, NotebookPen, RotateCcw, Send, Sparkles, X } from 'lucide-react';
-import { AIChatMessage, AIOptionInfo, AIOptionsResponse, AITier, DetectedEntity, LegalNote, SelfPromptAction } from '../lib/types';
+import { AIChatMessage, AIOptionInfo, AIOptionsResponse, AITier, DetectedEntity, LegalNote, PracticeArea, PromptCategory, SelfPromptAction } from '../lib/types';
+import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
 import { downloadTextFile, restoreProtectedText } from '../lib/restore';
-import { Badge, Button, cx, IconButton, inputClass } from './ui';
+import { Badge, cx, IconButton, inputClass } from './ui';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
@@ -14,7 +15,10 @@ const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;
 interface AICopilotDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onExecutePrompt: (tier: AITier, prompt: string, backendName?: string) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
+  practiceArea?: PracticeArea;
+  detectedPracticeArea?: PracticeArea;
+  onPracticeAreaChange?: (area: PracticeArea) => void;
+  onExecutePrompt: (tier: AITier, prompt: string, backendName?: string, practiceArea?: PracticeArea) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: LegalNote['category']) => void;
   isLoading: boolean;
   /** Used only to restore placeholders in this browser; never sent anywhere. */
@@ -24,61 +28,12 @@ interface AICopilotDrawerProps {
   lockedReason?: string | null;
 }
 
-// Phase 1: summarise only. Set NEXT_PUBLIC_ENABLE_PHASE2_TASKS=true at build time to show the other tasks.
-const ENABLE_PHASE2_EXTENDED_TASKS = process.env.NEXT_PUBLIC_ENABLE_PHASE2_TASKS === 'true';
-
-const ALL_QUICK_SELF_PROMPTS: SelfPromptAction[] = [
-  {
-    id: 'summary',
-    title: 'Executive Summary',
-    badge: 'Summary',
-    description: 'Summarize matter background & parties',
-    prompt: 'Provide a structured executive legal summary of this matter: 1. Parties and context, 2. Core commercial dispute, 3. Proposed resolution, 4. Immediate procedural next steps.'
-  },
-  {
-    id: 'risks',
-    title: 'Risk & Liability Check',
-    badge: 'Risk',
-    description: 'Analyze breach risks & liabilities',
-    prompt: 'Perform a comprehensive legal risk and liability assessment on this document: 1. Financial exposure, 2. Breach and enforcement risks, 3. Regulatory or SRA compliance obligations.'
-  },
-  {
-    id: 'obligations',
-    title: 'Obligations & Deadlines',
-    badge: 'Deadlines',
-    description: 'Action items & timetable table',
-    prompt: 'Extract all legal obligations, conditions precedent, undertakings, and procedural deadlines from this document into a clear Markdown table with responsible parties and due dates.'
-  },
-  {
-    id: 'advice_memo',
-    title: 'Draft Client Advice Memo',
-    badge: 'Drafting',
-    description: 'Privileged formal advice memo',
-    prompt: 'Draft a formal, privileged Client Legal Advice Memorandum based on this document. Outline executive recommendations, legal strengths, tactical posture, and proposed next actions.'
-  },
-  {
-    id: 'rebuttal',
-    title: 'Rebuttal & Defences',
-    badge: 'Strategy',
-    description: 'Counter-arguments & defences',
-    prompt: 'Analyze opposing party claims in this document and draft strategic rebuttal arguments, jurisdictional weaknesses, failure to mitigate defences, and procedural counter-points.'
-  },
-  {
-    id: 'timeline',
-    title: 'Chronological Timeline',
-    badge: 'Timeline',
-    description: 'Sequence of events & filings',
-    prompt: 'Construct a precise chronological timeline of all relevant dates, communications, filings, and milestones mentioned in this document.'
-  }
-];
-
-const QUICK_SELF_PROMPTS: SelfPromptAction[] = ENABLE_PHASE2_EXTENDED_TASKS
-  ? ALL_QUICK_SELF_PROMPTS
-  : ALL_QUICK_SELF_PROMPTS.filter((p) => p.id === 'summary');
-
 export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   isOpen,
   onClose,
+  practiceArea = 'general',
+  detectedPracticeArea = 'general',
+  onPracticeAreaChange,
   onExecutePrompt,
   onAddToNotes,
   isLoading,
@@ -88,6 +43,10 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
 }) => {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [customInput, setCustomInput] = useState<string>('');
+  const [selectedPresetTitle, setSelectedPresetTitle] = useState<string | undefined>(undefined);
+  const [selectedCategory, setSelectedCategory] = useState<'All' | PromptCategory>('All');
+  const [allowSelection, setAllowSelection] = useState<boolean>(true);
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const [aiOptions, setAiOptions] = useState<AIOptionInfo[]>([
     {
       tier: 'standard',
@@ -112,6 +71,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
           const nonDemo = data.options.filter((o) => o.tier !== 'demo');
           if (nonDemo.length > 0) {
             setAiOptions(nonDemo);
+            setAllowSelection(data.allow_client_tier_selection);
             const firstEnabled = nonDemo.find((o) => o.enabled);
             if (firstEnabled) {
               setSelectedBackend((prev) =>
@@ -139,63 +99,38 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   }, [isOpen, onClose]);
 
 
-  const handleSelfPrompt = async (item: SelfPromptAction) => {
-    const userMsg: AIChatMessage = {
-      id: newMessageId('u'),
-      sender: 'user',
-      text: item.prompt,
-      promptTitle: item.title,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-    setMessages((prev) => [...prev, userMsg]);
-
-    try {
-      const res = await onExecutePrompt(tier, item.prompt, selectedOption.backend_name);
-      const answer = typeof res === 'string' ? res : res.summary;
-      const aiMsg: AIChatMessage = {
-        id: newMessageId('a'),
-        sender: 'assistant',
-        text: answer,
-        promptTitle: item.title,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, aiMsg]);
-    } catch (caught: unknown) {
-      const err = caught instanceof Error ? caught : new Error(String(caught));
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: newMessageId('err'),
-          sender: 'assistant',
-          text: `Error: ${err.message}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    }
+  const handlePreviewPreset = (item: SelfPromptAction) => {
+    setCustomInput(item.prompt);
+    setSelectedPresetTitle(item.title);
+    inputRef.current?.focus();
   };
 
   const handleCustomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customInput.trim() || isLoading) return;
+    if (!customInput.trim() || isLoading || aiLocked || !selectedOption?.enabled) return;
 
     const promptText = customInput.trim();
+    const promptTitle = selectedPresetTitle;
     setCustomInput('');
+    setSelectedPresetTitle(undefined);
 
     const userMsg: AIChatMessage = {
       id: newMessageId('u'),
       sender: 'user',
       text: promptText,
+      promptTitle,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
     setMessages((prev) => [...prev, userMsg]);
 
     try {
-      const res = await onExecutePrompt(tier, promptText, selectedOption.backend_name);
+      const res = await onExecutePrompt(tier, promptText, selectedOption.backend_name, practiceArea);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
         id: newMessageId('a'),
         sender: 'assistant',
         text: answer,
+        promptTitle,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, aiMsg]);
@@ -222,6 +157,8 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   if (!isOpen) return null;
 
   const canSend = !isLoading && !aiLocked && Boolean(selectedOption?.enabled);
+  const allPresets = getLegalPromptPresets({ practiceArea });
+  const presets = selectedCategory === 'All' ? allPresets : allPresets.filter((sp) => sp.category === selectedCategory);
 
   return (
     <aside
@@ -266,6 +203,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
             <select
               id="drawer-provider"
               value={selectedOption.backend_name}
+              disabled={!allowSelection}
               onChange={(e) => setSelectedBackend(e.target.value)}
               className={cx(inputClass, 'w-full h-8 text-[13px]')}
             >
@@ -277,21 +215,69 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
               ))}
             </select>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_SELF_PROMPTS.map((sp) => (
-              <Button
-                key={sp.id}
-                size="sm"
-                variant="secondary"
-                onClick={() => handleSelfPrompt(sp)}
-                disabled={!canSend}
-                icon={<Sparkles className="h-4 w-4 text-brand" />}
-                title={sp.description}
+          <div className="flex items-center gap-2">
+            <label htmlFor="drawer-practice-area" className="shrink-0 text-[13px] font-medium text-ink">
+              Practice area
+            </label>
+            <select
+              id="drawer-practice-area"
+              value={practiceArea}
+              onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
+              className={cx(inputClass, 'w-full h-8 text-[13px]')}
+            >
+              {PRACTICE_AREAS.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {area.label}
+                  {area.id === detectedPracticeArea && area.id !== 'general' ? ' (detected)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div role="radiogroup" aria-label="Task type" className="flex flex-wrap gap-1">
+            {(['All', ...PROMPT_CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                role="radio"
+                aria-checked={selectedCategory === cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={cx(
+                  'rounded-full border px-2 py-0.5 text-xs font-medium transition-colors',
+                  selectedCategory === cat ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-muted hover:bg-vellum hover:text-ink'
+                )}
               >
-                {sp.title}
-              </Button>
+                {cat === 'Document Understanding' ? 'Understanding' : cat === 'Drafting Assistance' ? 'Drafting' : cat}
+              </button>
             ))}
           </div>
+          <ul className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto" aria-label="Task presets">
+            {presets.map((sp) => {
+              const isPreviewed = customInput === sp.prompt;
+              return (
+                <li key={sp.id}>
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewPreset(sp)}
+                    disabled={!canSend}
+                    aria-pressed={isPreviewed}
+                    title={sp.description}
+                    className={cx(
+                      'h-full w-full rounded-md border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      isPreviewed ? 'border-brand bg-brand-tint ring-1 ring-brand' : 'border-line hover:border-line-strong hover:bg-vellum'
+                    )}
+                  >
+                    <span className="flex items-center gap-1 truncate text-[13px] font-medium text-ink">
+                      <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-brand" />
+                      <span className="truncate">{sp.title}</span>
+                    </span>
+                    <span className="block truncate text-[11px] text-muted">
+                      {sp.source === 'contextual' ? `Suggested · ${sp.badge}` : sp.badge}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
@@ -360,15 +346,25 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
         <label htmlFor="drawer-question" className="sr-only">
           Ask about this document
         </label>
-        <div className="flex items-center gap-2">
-          <input
+        <div className="flex items-end gap-2">
+          <textarea
             id="drawer-question"
-            type="text"
+            ref={inputRef}
+            rows={3}
             value={customInput}
-            onChange={(e) => setCustomInput(e.target.value)}
+            onChange={(e) => {
+              setCustomInput(e.target.value);
+              if (selectedPresetTitle) setSelectedPresetTitle(undefined);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+              }
+            }}
             disabled={!canSend}
-            placeholder={aiLocked ? 'AI is locked' : 'Ask about this document'}
-            className={cx(inputClass, 'w-full h-10')}
+            placeholder={aiLocked ? 'AI is locked' : 'Pick a task to edit its prompt, or ask your own question'}
+            className={cx(inputClass, 'w-full resize-none py-2 text-[13px] leading-relaxed')}
           />
           <IconButton
             label="Send"

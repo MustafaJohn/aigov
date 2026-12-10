@@ -6,6 +6,34 @@ from app.llm.llm_dispatch import DispatchError, DispatchResult, get_dispatcher
 
 logger = logging.getLogger("aigov.llm")
 
+PRACTICE_AREA_PRECONTEXTS = {
+    "real_estate": (
+        "Practice-Area Lens (UK Real Estate & Property): Focus on property demise, title/Land Registry particulars, "
+        "term and break clauses, rent and rent-review mechanics, repair/dilapidations covenants, service charges, "
+        "alienation/consents, and SDLT/registration obligations."
+    ),
+    "arbitration": (
+        "Practice-Area Lens (Arbitration): Focus on seat of arbitration (lex arbitri), governing law, institutional rules "
+        "(e.g. LCIA, ICC, UNCITRAL), tribunal jurisdiction and arbitrability, pre-arbitral escalation steps, procedural "
+        "timetables, interim relief, and award enforceability under the Arbitration Act 1996 / New York Convention."
+    ),
+    "litigation": (
+        "Practice-Area Lens (UK Litigation & Disputes): Focus on parties and court/track, causes of action and defences, "
+        "limitation periods, CPR procedural deadlines, evidentiary gaps/exhibits, disclosure obligations, and Part 36 or "
+        "adverse costs exposure."
+    ),
+    "employment": (
+        "Practice-Area Lens (UK Employment Law): Focus on remuneration/benefits, notice periods and PILON, garden leave, "
+        "post-termination restrictive covenants and their enforceability, IP/confidentiality, dismissal/grievance risks, "
+        "and ACAS/Employment Tribunal compliance."
+    ),
+    "commercial": (
+        "Practice-Area Lens (UK Commercial Contracts): Focus on limitation of liability caps and carve-outs, indemnities, "
+        "service levels/deliverables, IP ownership, confidentiality, termination/cure rights, force majeure, and governing "
+        "law/dispute resolution."
+    ),
+}
+
 
 def _generate_demo_legal_briefing(doc_text: str, prompt: str) -> str:
     """
@@ -159,6 +187,43 @@ def _generate_demo_legal_briefing(doc_text: str, prompt: str) -> str:
         ]
         return "\n".join(body)
 
+    elif "inconsisten" in lower_p or "ambigu" in lower_p or "contradict" in lower_p:
+        body = [
+            "### 🔍 Inconsistencies, Ambiguities & Gaps Review",
+            f"**Document Classification:** {doc_class}",
+            f"**Scope:** {doc_purpose}",
+            "",
+            "#### 1. Potential Ambiguities & Drafting Gaps",
+            f"- **Party Definitions:** Confirm consistent naming and role definitions across {parties_desc}",
+            "- **Cross-References & Dates:** Verify that all referenced schedules, dates, and conditions precedent align without contradiction.",
+            "- **Missing Standard Protections:** Check whether notice periods, dispute resolution, and limitation of liability provisions are explicitly addressed.",
+            "",
+            "#### 2. Recommended Clarifications",
+            f"- {next_steps[0]}",
+            f"- {next_steps[1]}"
+        ]
+        return "\n".join(body)
+
+    elif "drafting" in lower_p or "amendment" in lower_p or "redline" in lower_p:
+        body = [
+            "### ✍️ Drafting Assistance & Suggested Amendments",
+            f"**Document Classification:** {doc_class}",
+            f"**Parties:** {parties_desc}",
+            "",
+            "#### 1. Suggested Wording & Redline Priorities",
+            "- **Precision of Obligations:** Replace open-ended phrases with clear, time-bound deliverables and objective triggers.",
+            "- **Balanced Protections:** Ensure mutual notice, cure periods, and confidentiality obligations are clearly scoped.",
+            "",
+            "#### 2. Initial Draft Client Note",
+            f"> Subject to partner review, we have reviewed the {doc_class} involving {parties_desc}. "
+            "All confidential identifiers remain masked. We recommend clarifying the key obligations and timelines before execution.",
+            "",
+            "#### 3. Next Drafting Steps",
+            f"- {next_steps[0]}",
+            f"- {next_steps[2]}"
+        ]
+        return "\n".join(body)
+
     elif "gdpr" in lower_p or "sra" in lower_p or "compliance" in lower_p:
         body = [
             "### 🛡️ Regulatory & SRA Governance Assessment",
@@ -232,6 +297,9 @@ async def execute_llm_summary(req: SummarizeRequest) -> Tuple[SummarizeResponse,
         "and never alter or renumber a placeholder. Keep every placeholder you mention in the exact form it appears. "
         "Deliver professional, structured UK legal analysis."
     )
+    domain_lens = PRACTICE_AREA_PRECONTEXTS.get((req.practice_area or "").strip().lower())
+    if domain_lens:
+        system_prompt = f"{system_prompt}\n\n{domain_lens}"
 
     if tier == "demo":
         doc_text = req.protected_text.strip()

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Sidebar } from '../components/Sidebar';
 import { TopBar } from '../components/TopBar';
 import { DocumentHeader } from '../components/DocumentHeader';
@@ -14,8 +14,9 @@ import { EntityDatabaseTable } from '../components/EntityDatabaseTable';
 import { NotesPanel } from '../components/NotesPanel';
 import { ExportModal } from '../components/ExportModal';
 import { CustodyRail, GateState } from '../components/CustodyRail';
-import { DocumentIR, DetectedEntity, LegalNote } from '../lib/types';
-import { compileProtectedDocument, generateTypedPlaceholder, downloadTextFile } from '../lib/restore';
+import { CustomAnnotationCategory, DocumentIR, DetectedEntity, GDPRCategory, LegalNote, PracticeArea } from '../lib/types';
+import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory, downloadTextFile } from '../lib/restore';
+import { detectPracticeArea } from '../lib/prompts';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
@@ -53,6 +54,35 @@ export default function Home() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string>('demo');
+  const [customCategories, setCustomCategories] = useState<CustomAnnotationCategory[]>([]);
+
+  // Practice area: detected from the document; the lawyer can override it for this document only.
+  const detectedPracticeArea = useMemo<PracticeArea>(
+    () => (docIR?.blocks?.length ? detectPracticeArea(docIR.blocks.map((b) => b.text).join('\n')).practiceArea : 'general'),
+    [docIR]
+  );
+  const [practiceAreaOverride, setPracticeAreaOverride] = useState<{ docId: string; area: PracticeArea } | null>(null);
+  const practiceArea: PracticeArea =
+    docIR && practiceAreaOverride?.docId === docIR.doc_id ? practiceAreaOverride.area : detectedPracticeArea;
+  const handlePracticeAreaChange = (area: PracticeArea) => {
+    if (docIR) setPracticeAreaOverride({ docId: docIR.doc_id, area });
+  };
+
+  const handleAddCustomCategory = (name: string, gdprCategory: GDPRCategory): CustomAnnotationCategory | null => {
+    const clean = name.trim();
+    if (!clean) return null;
+    const typeKey = `CUSTOM:${clean.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'TAG'}`;
+    const existing = customCategories.find((c) => c.typeKey === typeKey || c.name.toLowerCase() === clean.toLowerCase());
+    if (existing) return existing;
+    const created: CustomAnnotationCategory = {
+      id: `cat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      name: clean,
+      typeKey,
+      gdprCategory,
+    };
+    setCustomCategories((prev) => [...prev, created]);
+    return created;
+  };
 
   // Fail-safe gate state. AI dispatch is only possible when gatePassed is true.
   const [gateAcknowledged, setGateAcknowledged] = useState<boolean>(false);
@@ -174,12 +204,20 @@ export default function Home() {
   };
 
   // Manual Highlighting (Text selection or custom term input)
-  const handleAddManualEntity = (term: string, targetBlockId?: string, entityType: string = 'PERSON', annotation?: string) => {
+  const handleAddManualEntity = (
+    term: string,
+    targetBlockId?: string,
+    entityType: string = 'PERSON',
+    annotation?: string,
+    gdprCategoryOverride?: GDPRCategory
+  ) => {
     if (!docIR || !term.trim()) return;
 
     const cleanTerm = term.trim();
     const newEntities: DetectedEntity[] = [];
     const nextPlaceholder = generateTypedPlaceholder(entityType, entities);
+    const matchedCustom = customCategories.find((c) => c.typeKey === entityType);
+    const resolvedGdprCategory = gdprCategoryOverride || matchedCustom?.gdprCategory || inferGDPRCategory(entityType);
 
     const blocksToSearch = targetBlockId
       ? docIR.blocks.filter((b) => b.id === targetBlockId)
@@ -210,6 +248,7 @@ export default function Home() {
             is_active: true,
             is_manual: true,
             tier: 'manual',
+            gdpr_category: resolvedGdprCategory,
             surface_forms: [matchedSubstring],
             ...(annotation?.trim() ? { annotation: annotation.trim() } : {}),
           });
@@ -228,12 +267,14 @@ export default function Home() {
   const handleExecutePrompt = async (
     tier: 'demo' | 'standard' | 'private',
     prompt: string,
-    backendName?: string
+    backendName?: string,
+    practiceAreaOverrideForRequest?: PracticeArea
   ): Promise<{ summary: string; inbound_warnings: string[]; display_location?: string }> => {
     if (!docIR) throw new Error('No document loaded.');
     if (!gatePassed) throw new Error(gateReason || 'Complete the review before using AI.');
     setCurrentProvider(backendName || tier);
     setIsLoading(true);
+    const activeArea = practiceAreaOverrideForRequest ?? practiceArea;
 
     try {
       const compiledProtectedText = compileProtectedDocument(
@@ -250,6 +291,7 @@ export default function Home() {
           backend_name: backendName,
           protected_text: compiledProtectedText,
           instructions: prompt,
+          practice_area: activeArea !== 'general' ? activeArea : undefined,
           active_entities: entities.filter((e) => e.is_active),
         }),
       });
@@ -466,7 +508,8 @@ export default function Home() {
                   description={VIEW_COPY[activeView]?.description ?? ''}
                 />
 
-                <GateBanner report={docIR.report} acknowledged={gateAcknowledged} onAcknowledge={() => setGateAcknowledged(true)} />
+                {/* A blocked document says so first; intake notices to confirm sit below the workspace. */}
+                {docIR.report.status === 'BLOCKED' && <GateBanner report={docIR.report} />}
 
                 {activeView === 'review' && (
                   <SideBySideReview
@@ -475,6 +518,8 @@ export default function Home() {
                     onToggleEntity={handleToggleEntity}
                     onAddManualEntity={handleAddManualEntity}
                     onRemoveEntity={handleRemoveEntity}
+                    customCategories={customCategories}
+                    onAddCustomCategory={handleAddCustomCategory}
                     includeHidden={includeHidden}
                     onToggleIncludeHidden={() => setIncludeHidden(!includeHidden)}
                     onProceedToRedacted={() => selectView('redacted_only')}
@@ -491,6 +536,8 @@ export default function Home() {
                   <RedactedOnlyView
                     blocks={docIR.blocks}
                     entities={entities}
+                    notes={notes}
+                    includeHidden={includeHidden}
                     documentName={docIR.source.filename}
                     onProceedToAI={() => selectView('ai')}
                     onBackToReview={() => selectView('review')}
@@ -504,6 +551,9 @@ export default function Home() {
                     blocks={docIR.blocks}
                     entities={entities}
                     includeHidden={includeHidden}
+                    practiceArea={practiceArea}
+                    detectedPracticeArea={detectedPracticeArea}
+                    onPracticeAreaChange={handlePracticeAreaChange}
                     onExecutePrompt={handleExecutePrompt}
                     onAddToNotes={(title, content, category) => {
                       handleAddNote({ title, content, category });
@@ -516,10 +566,15 @@ export default function Home() {
                 {activeView === 'database' && (
                   <EntityDatabaseTable
                     entities={entities}
+                    customCategories={customCategories}
                     onToggleEntity={handleToggleEntity}
                     onRemoveEntity={handleRemoveEntity}
                     onAddManualEntity={handleAddManualEntity}
                   />
+                )}
+
+                {docIR.report.status !== 'BLOCKED' && (
+                  <GateBanner report={docIR.report} acknowledged={gateAcknowledged} onAcknowledge={() => setGateAcknowledged(true)} />
                 )}
               </>
             )}
@@ -530,6 +585,9 @@ export default function Home() {
       <AICopilotDrawer
         isOpen={isCopilotOpen}
         onClose={() => setIsCopilotOpen(false)}
+        practiceArea={practiceArea}
+        detectedPracticeArea={detectedPracticeArea}
+        onPracticeAreaChange={handlePracticeAreaChange}
         onExecutePrompt={handleExecutePrompt}
         onAddToNotes={(title, content, category) => {
           handleAddNote({ title, content, category });
@@ -549,6 +607,7 @@ export default function Home() {
         blocks={docIR?.blocks || []}
         entities={entities}
         notes={notes}
+        includeHidden={includeHidden}
       />
     </div>
   );

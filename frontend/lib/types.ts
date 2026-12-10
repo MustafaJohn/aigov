@@ -49,6 +49,20 @@ export interface DocumentIR {
   report: ParseReport;
 }
 
+export type GDPRCategory =
+  | 'ORDINARY_PERSONAL'
+  | 'SPECIAL_CATEGORY'
+  | 'CRIMINAL_OFFENCE'
+  | 'CORPORATE_BUSINESS'
+  | 'CUSTOM';
+
+export interface CustomAnnotationCategory {
+  id: string;
+  name: string;
+  typeKey: string;
+  gdprCategory: GDPRCategory;
+}
+
 export interface DetectedEntity {
   id: string;
   block_id: string;
@@ -63,6 +77,7 @@ export interface DetectedEntity {
   canonical_id?: string | null;
   surface_forms?: string[];
   tier?: 'confident' | 'uncertain' | 'manual';
+  gdpr_category?: GDPRCategory;
   annotation?: string;
 }
 
@@ -71,6 +86,7 @@ export interface DetectionResult {
   entities: DetectedEntity[];
   total_entities: number;
   entities_by_type: Record<string, number>;
+  gdpr_summary?: Record<string, number>;
 }
 
 export interface LegalNote {
@@ -81,12 +97,29 @@ export interface LegalNote {
   category?: 'General' | 'Risk' | 'Strategy' | 'Obligations' | 'AI Insight';
 }
 
+export type PromptCategory =
+  | 'Document Understanding'
+  | 'Legal Analysis'
+  | 'Drafting Assistance'
+  | 'Compliance';
+
+export type PracticeArea =
+  | 'general'
+  | 'real_estate'
+  | 'arbitration'
+  | 'litigation'
+  | 'employment'
+  | 'commercial';
+
 export interface SelfPromptAction {
   id: string;
   title: string;
+  category: PromptCategory;
   badge: string;
   description: string;
   prompt: string;
+  source?: 'static' | 'contextual';
+  practiceArea?: PracticeArea;
 }
 
 export type AITier = 'demo' | 'standard' | 'private';

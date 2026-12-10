@@ -2,12 +2,13 @@
 
 import React, { useState } from 'react';
 import { Download, Plus, Search, Trash2 } from 'lucide-react';
-import { DetectedEntity } from '../lib/types';
-import { downloadTextFile } from '../lib/restore';
-import { Badge, Button, cx, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
+import { CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
+import { downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
+import { Badge, Button, cx, GDPR_FILTER_OPTIONS, GdprBadge, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
 
 interface EntityDatabaseTableProps {
   entities: DetectedEntity[];
+  customCategories?: CustomAnnotationCategory[];
   onToggleEntity: (entityId: string) => void;
   onRemoveEntity: (entityId: string) => void;
   onAddManualEntity: (text: string, blockId?: string, entityType?: string) => void;
@@ -15,18 +16,21 @@ interface EntityDatabaseTableProps {
 
 export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
   entities,
+  customCategories = [],
   onToggleEntity,
   onRemoveEntity,
   onAddManualEntity,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedType, setSelectedType] = useState<string>('ALL');
+  const [selectedGdpr, setSelectedGdpr] = useState<'ALL' | GDPRCategory>('ALL');
   const [newTerm, setNewTerm] = useState<string>('');
   const [newTermType, setNewTermType] = useState<string>('PERSON');
 
   const types = Array.from(new Set(entities.map((e) => e.type)));
 
   const filtered = entities.filter((ent) => {
+    if (selectedGdpr !== 'ALL' && getEntityGDPRCategory(ent) !== selectedGdpr) return false;
     if (selectedType !== 'ALL' && ent.type !== selectedType) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -47,11 +51,12 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['Entity ID', 'Original Text', 'Type', 'Placeholder Token', 'Status', 'Origin'];
+    const headers = ['Entity ID', 'Original Text', 'Type', 'GDPR Classification', 'Placeholder Token', 'Status', 'Origin'];
     const rows = entities.map((e) => [
       e.id,
       `"${e.text.replace(/"/g, '""')}"`,
       e.type,
+      GDPR_CATEGORY_META[getEntityGDPRCategory(e)].shortLabel,
       e.placeholder,
       e.is_active ? 'Active' : 'Unhighlighted',
       e.is_manual ? 'Manual' : 'Auto',
@@ -75,6 +80,18 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
               className={cx(inputClass, 'w-full h-9 pl-9')}
             />
           </div>
+          <select
+            aria-label="Show GDPR tier"
+            value={selectedGdpr}
+            onChange={(e) => setSelectedGdpr(e.target.value as 'ALL' | GDPRCategory)}
+            className={cx(inputClass, 'h-9 w-auto')}
+          >
+            {GDPR_FILTER_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Show type"
             value={selectedType}
@@ -114,6 +131,11 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                   {t.label}
                 </option>
               ))}
+              {customCategories.map((cat) => (
+                <option key={cat.id} value={cat.typeKey}>
+                  {cat.name}
+                </option>
+              ))}
             </select>
             <Button type="submit" size="sm" variant="primary" disabled={!newTerm.trim()} icon={<Plus className="h-4 w-4" />} className="h-9">
               Add
@@ -141,6 +163,9 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                   Type
                 </th>
                 <th scope="col" className="px-4 py-2.5 font-medium">
+                  GDPR tier
+                </th>
+                <th scope="col" className="px-4 py-2.5 font-medium">
                   Becomes
                 </th>
                 <th scope="col" className="px-4 py-2.5 text-right font-medium">
@@ -157,7 +182,7 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
             <tbody className="divide-y divide-line">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={8} className="px-4 py-10 text-center text-muted">
                     Nothing matches this search.
                   </td>
                 </tr>
@@ -177,6 +202,9 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                       {ent.text}
                     </td>
                     <td className="px-4 py-2 text-muted">{typeLabel(ent.type)}</td>
+                    <td className="px-4 py-2">
+                      <GdprBadge entity={ent} />
+                    </td>
                     <td className="px-4 py-2">
                       {ent.is_active ? <Token>{ent.placeholder}</Token> : <span className="text-xs font-medium text-caution">sent as written</span>}
                     </td>

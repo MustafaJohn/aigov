@@ -23,6 +23,27 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - Detector finds names by grammatical role: bare first names and unseen full names (Rishi)
+- **Decision:** A capitalised proper noun that fills a slot only a person fills is now a person candidate, read from spaCy's dependency parse: the subject of a verb of speech or thought ("Morgan said"), the object of a verb of contact ("Call Rowan Ashby", "met Imogen") or the object of "with/to/from" after one ("spoke with Harper", "heard from Theo"). A full name found this way is confident; a single name is uncertain, so the lawyer must decide on it before any AI call.
+- **Reason:** In a synthetic attendance note, "Harper" and "Rowan Ashby" went through unmasked and "Morgan" was masked as an organisation. spaCy's small model (kept for the 512 MB host limit) misses names it has not seen or labels them as places, but its parse of the sentence is still right. First and preferred names are direct identifiers (PERSONAL_DATA_SPECIFICATION.md §2A). Fixed by grammatical rules, not by listing names.
+- **Key Changes:**
+  - `backend/app/detector/engine.py`:
+    - new `person_role_spans()` with generic verb and preposition sets
+    - `_ner` adds role-found people, and the role replaces a one-word ORG/place label on the same words
+    - multi-word ORG/place labels ("Companies House") still win
+    - skipped: nouns with a determiner or possessive ("the Company agreed"), calendar words, labels, department words ("call Reception"), spans with an organisation word
+    - `NON_PERSON_ROLE_WORDS` gains common department words
+  - Frontend lint errors already on `main` fixed so the new CI `make lint` step passes: `catch (err: any)` → `unknown` with a safe message, note `category` props typed as `LegalNote['category']`, and lint comments with reasons on the two one-time effect state updates in `page.tsx` and on `locator` in `lib/types.ts` (mirrors `Dict[str, Any]`). No behaviour change. `tsc` still has only the known `LayoutProps` error (non-blocking in CI).
+  - `tests/detection_cases.py`: 4 new cases (attendance note, first names that spaCy labels as places, request objects, places and days after contact verbs that must stay unmasked) and 1 same-person pair.
+- **Verification:**
+  - `make test`: pytest 228 passed. `tests/eval.py` passed with figures identical to the base commit (PERSON recall 100%, precision 98.3%). `tests/eval_ingestion.py`: 42/56 locally; the 14 failures are the known OCR checks without Tesseract.
+  - Entities detected on every document in `tests/synthetic/` and `tests/fixtures/lor.txt` are the same as before.
+  - Known limits:
+    - a company that is the subject of a speech verb with no organisation word ("Acme said") is now an uncertain PERSON (it was previously missed)
+    - a sentence-initial name that spaCy tags as a common noun ("Harper confirmed…") is still missed unless the name appears elsewhere in a person role
+
+---
+
 ## [2026-12-10] - Server-side outbound guard blocks by default; Claude Code project setup (Rishi)
 - **Decision:** `/api/llm/summarize` now blocks a request whenever the outbound guard finds client data still visible, unless an operator explicitly sets `ENABLE_OUTBOUND_GUARD=false`. Added shared project instructions and tooling so each task can run in its own short Claude Code session.
 - **Reason:** Blocking was opt-in (`ENABLE_OUTBOUND_GUARD` defaulted to false and was missing from `.env.example`), so a direct API call with a client's name in the instruction reached the AI even though the UI gate would have stopped it. That contradicted the fail-closed, Privacy by Design principle. Separately, project rules lived in a gitignored file and in long chat histories, so every new session had to be re-briefed.
@@ -37,6 +58,32 @@ A high-level record of architectural decisions, customer feedback fixes, and del
   - `pytest tests --ignore=tests/test_live_backends.py`: 211 passed (previously 2 failures in `test_summarize_endpoint.py` without the flag set). With `ENABLE_OUTBOUND_GUARD=false` those 2 blocking tests fail, confirming the opt-out still works.
   - `tests/eval.py`: passed. `tests/eval_ingestion.py`: 42/56 locally, the 14 failures are OCR checks on a machine without Tesseract (scans correctly blocked).
   - Frontend lint/typecheck not run (Node not installed on this machine).
+
+---
+
+## [2026-12-10] - Hybrid Self-Prompts, Multi-Format Export (.docx/.pdf/.txt), UX Polish & Lawyer Detection/GDPR Expansion
+- **Decision:** Finalised Everyday Legal Task Presets with a hybrid practice-area precontext model, moved intake observation acknowledgement below the review workspace with clear action-required styling, added `.docx`/`.pdf`/`.txt` processed document export preserving redactions and annotations, and expanded UK GDPR detection, classification tiers, and custom annotation categories.
+- **Key Changes:**
+  - **Hybrid Self-Prompts & Practice-Area Precontext (`frontend/lib/prompts.ts`, `frontend/components/AILegalStudio.tsx`, `frontend/components/AICopilotDrawer.tsx`, `backend/app/llm/client.py`, `backend/app/models.py`):**
+    - Enabled 6 static MVP presets across 4 categories (*Document Understanding*, *Legal Analysis*, *Drafting Assistance*, *Compliance*), plus deterministic practice-area detection (`real_estate`, `arbitration`, `litigation`, `employment`, `commercial`) and contextual suggestions (`Suggested`) that precontext the backend system prompt.
+    - Updated preset selection to preview the full prompt in a multi-line `<textarea>` before sending.
+  - **Intake Acknowledgement UX (`frontend/components/GateBanner.tsx`, `frontend/app/page.tsx`, `frontend/components/RedactedOnlyView.tsx`):**
+    - Positioned `READY_WITH_WARNINGS` acknowledgement below the review/redacted workspace with high-visibility amber `Action Required · AI Locked` callout and inline lock reason.
+  - **Multi-Format Document Export (`backend/app/exporter.py`, `backend/app/main.py`, `backend/requirements.txt`, `frontend/lib/restore.ts`, `frontend/components/ExportModal.tsx`, `frontend/components/RedactedOnlyView.tsx`):**
+    - Added `POST /api/documents/export` supporting `.docx`, `.pdf` (ReportLab), and `.txt`, preserving `restorable` (`[TYPE N]`) or `permanent` (`████` / `[REDACTED]`) redactions alongside saved lawyer annotations and redaction counts.
+  - **Detection, GDPR Classification & Custom Categories (`backend/app/detector/patterns.py`, `backend/app/detector/names.py`, `backend/app/detector/engine.py`, `frontend/components/SideBySideReview.tsx`, `frontend/components/EntityDatabaseTable.tsx`):**
+    - Added `gdpr_category` (`ORDINARY_PERSONAL`, `SPECIAL_CATEGORY`, `CRIMINAL_OFFENCE`, `CORPORATE_BUSINESS`, `CUSTOM`) and `gdpr_summary` to distinguish personal data, Art 9 special category data, Art 10 criminal data, and corporate/company information.
+    - Expanded `OPINION_ALLEGATION` (subjective opinions & emotional state, classified as `SPECIAL_CATEGORY` when emotional/mental-health related), `HEALTH_DATA`, `SPECIAL_CATEGORY`, `INDIRECT_IDENTIFIER` (combined indirect identifiers & incident timelines), `PERSONAL_ATTRIBUTE` (prose height, weight, physical appearance), `PHYSICAL_ADDRESS` (standalone flat/apartment/unit numbers), `COMPANY_REG_NUMBER`, `COMPANY_VALUATION`, and `BUSINESS_INFO`.
+    - Fixed lowercase full-name expansion (`_expand_lowercase_names` and multi-word `name_occurrences`, e.g., `'Arther'` + `'arther bell'`).
+    - Added user-created custom annotation categories in `SideBySideReview.tsx` and GDPR tier filters/badges across `SideBySideReview.tsx` and `EntityDatabaseTable.tsx`.
+- **Verification:**
+  - `tests/test_lawyer_feedback_detection.py`: 8/8 passing.
+  - `tests/test_gdpr_personal_data.py`: 10/10 passing.
+  - `tests/test_reviewer_fixes.py`: 42/42 passing.
+  - `tests/test_detection_regressions.py`: 30/30 passing.
+  - `tests/eval.py`: 105/105 (100.0% recall, 99.1% precision, 0 misses, outbound fail-safe gate passed).
+  - `tests/test_document_export.py`: 3/3 passing (`.txt`, `.docx`, `.pdf`).
+  - `tsc -p frontend/tsconfig.json --noEmit`: 0 TypeScript errors.
 
 ---
 

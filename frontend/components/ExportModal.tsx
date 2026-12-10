@@ -1,10 +1,13 @@
 'use client';
 
-import React from 'react';
-import { Database, FileCheck2, NotebookPen, Package } from 'lucide-react';
+import React, { useState } from 'react';
+import { Database, Download, FileCheck2, Loader2, NotebookPen, Package } from 'lucide-react';
 import { Block, DetectedEntity, LegalNote } from '../lib/types';
-import { compileProtectedDocument, downloadTextFile } from '../lib/restore';
-import { Badge, Button, Dialog } from './ui';
+import { compileProtectedDocument, downloadProcessedDocument, downloadTextFile } from '../lib/restore';
+import { Badge, Button, Dialog, Segmented } from './ui';
+
+type ExportFormat = 'docx' | 'pdf' | 'txt';
+type RedactionMode = 'restorable' | 'permanent';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -13,6 +16,8 @@ interface ExportModalProps {
   blocks: Block[];
   entities: DetectedEntity[];
   notes: LegalNote[];
+  /** Include hidden sections (tracked changes, comments) the lawyer chose to review. */
+  includeHidden?: boolean;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -22,10 +27,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   blocks,
   entities,
   notes,
+  includeHidden = false,
 }) => {
-  const handleDownloadRedacted = () => {
-    const text = compileProtectedDocument(blocks, entities, false);
-    downloadTextFile(text, `redacted-${documentName}.txt`);
+  const [redactionMode, setRedactionMode] = useState<RedactionMode>('restorable');
+  const [includeAnnotations, setIncludeAnnotations] = useState(true);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const handleDownloadFormatted = async (format: ExportFormat) => {
+    setExportError(null);
+    setExportingFormat(format);
+    try {
+      await downloadProcessedDocument({
+        filename: documentName,
+        format,
+        redactionMode,
+        includeHidden,
+        includeAnnotations,
+        blocks,
+        entities,
+        notes,
+      });
+    } catch (err: unknown) {
+      setExportError((err instanceof Error && err.message) || 'The file could not be generated.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const handleDownloadEntitiesCSV = () => {
@@ -83,17 +110,77 @@ ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at
       open={isOpen}
       onClose={onClose}
       title="Export"
-      description="Files download to this computer. Nothing is uploaded."
+      description="Files download to this computer. Word, PDF and text copies are built by the firm's gateway server; nothing is sent to an AI provider."
       size="lg"
     >
+      <section aria-labelledby="export-protected" className="mb-4 rounded-lg border border-seal-line bg-seal-tint/50 p-4">
+        <div className="flex items-start gap-3">
+          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface">
+            <FileCheck2 className="h-5 w-5 text-seal" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 id="export-protected" className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+              Protected copy
+              <Badge tone="seal">Safe to share</Badge>
+            </h3>
+            <p className="text-[13px] text-muted">
+              The document with every masked item replaced, keeping your saved notes as annotations if you choose.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <Segmented<RedactionMode>
+            label="How masked items appear"
+            value={redactionMode}
+            onChange={setRedactionMode}
+            options={[
+              { value: 'restorable', label: 'Placeholders [PERSON 1]' },
+              { value: 'permanent', label: 'Blacked out ████' },
+            ]}
+          />
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
+            <input
+              type="checkbox"
+              checked={includeAnnotations}
+              onChange={(e) => setIncludeAnnotations(e.target.checked)}
+              className="h-4 w-4 rounded border-line-strong accent-[var(--color-brand)]"
+            />
+            Include case notes ({notes.length})
+          </label>
+        </div>
+
+        {exportError && (
+          <p role="alert" className="mt-3 text-sm text-danger">
+            {exportError}
+          </p>
+        )}
+
+        <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="Download protected copy as">
+          {(['docx', 'pdf', 'txt'] as const).map((fmt) => (
+            <Button
+              key={fmt}
+              size="sm"
+              variant="secondary"
+              disabled={exportingFormat !== null}
+              aria-busy={exportingFormat === fmt}
+              icon={
+                exportingFormat === fmt ? (
+                  <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )
+              }
+              onClick={() => handleDownloadFormatted(fmt)}
+            >
+              {fmt === 'docx' ? 'Word' : fmt === 'pdf' ? 'PDF' : 'Text'}
+              <span className="sr-only"> (.{fmt})</span>
+            </Button>
+          ))}
+        </div>
+      </section>
+
       <ul className="divide-y divide-line">
-        <ExportRow
-          icon={<FileCheck2 className="h-5 w-5 text-seal" />}
-          title="Protected copy (.txt)"
-          detail="The document with personal data replaced by placeholders."
-          tag={<Badge tone="seal">Safe to share</Badge>}
-          action={<Button size="sm" variant="secondary" onClick={handleDownloadRedacted}>Download</Button>}
-        />
         <ExportRow
           icon={<Database className="h-5 w-5 text-exposed" />}
           title="Detected items (.csv)"

@@ -7,6 +7,8 @@
 
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { DetectedEntity, GDPRCategory } from '../lib/types';
+import { GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
 
 export type View = 'intake' | 'review' | 'redacted_only' | 'ai' | 'notes' | 'database';
 
@@ -383,10 +385,18 @@ export function typeLabel(type: string): string {
     MONETARY_AMOUNT: 'Amount',
     HEALTH_DATA: 'Health',
     OPINION_ALLEGATION: 'Opinion',
-    PERSONAL_ATTRIBUTE: 'Indirect identifier',
+    PERSONAL_ATTRIBUTE: 'Personal attribute',
+    INDIRECT_IDENTIFIER: 'Indirect identifier',
+    COMPANY_REG_NUMBER: 'Company no.',
+    COMPANY_VALUATION: 'Valuation',
+    BUSINESS_INFO: 'Business info',
+    SPECIAL_CATEGORY: 'Special category',
+    CRIMINAL_DATA: 'Criminal record',
+    BIOMETRIC_GENETIC: 'Biometric',
     CUSTOM: 'Custom',
   };
   if (special[type]) return special[type];
+  if (/^CUSTOM:/i.test(type)) return type.replace(/^CUSTOM:/i, '').trim() || 'Custom';
   const words = type.toLowerCase().replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -395,9 +405,46 @@ export function typeLabel(type: string): string {
 export const MANUAL_TYPES: Array<{ type: string; label: string }> = [
   { type: 'PERSON', label: 'Person' },
   { type: 'ORGANISATION', label: 'Organisation' },
-  { type: 'ACCOUNT_NUMBER', label: 'Account no.' },
-  { type: 'HEALTH_DATA', label: 'Health' },
+  { type: 'HEALTH_DATA', label: 'Health (Art 9)' },
+  { type: 'CRIMINAL_DATA', label: 'Criminal (Art 10)' },
   { type: 'OPINION_ALLEGATION', label: 'Opinion' },
-  { type: 'PERSONAL_ATTRIBUTE', label: 'Indirect identifier' },
+  { type: 'INDIRECT_IDENTIFIER', label: 'Indirect identifier' },
+  { type: 'PERSONAL_ATTRIBUTE', label: 'Personal attribute' },
+  { type: 'COMPANY_REG_NUMBER', label: 'Company no.' },
+  { type: 'COMPANY_VALUATION', label: 'Valuation' },
+  { type: 'ACCOUNT_NUMBER', label: 'Account no.' },
   { type: 'CUSTOM', label: 'Custom' },
+];
+
+/**
+ * UK GDPR tier of a detected item. Article 9 and 10 data use the danger tone because a leak of
+ * either carries the heaviest consequences; corporate information is not personal data.
+ */
+const GDPR_TONE: Record<GDPRCategory, Tone> = {
+  ORDINARY_PERSONAL: 'exposed',
+  SPECIAL_CATEGORY: 'danger',
+  CRIMINAL_OFFENCE: 'danger',
+  CORPORATE_BUSINESS: 'brand',
+  CUSTOM: 'manual',
+};
+
+export function GdprBadge({ entity }: { entity: Pick<DetectedEntity, 'type' | 'gdpr_category'> }) {
+  const category = getEntityGDPRCategory(entity);
+  const meta = GDPR_CATEGORY_META[category];
+  return (
+    <Badge tone={GDPR_TONE[category]}>
+      <span title={meta.label}>{meta.shortLabel}</span>
+      <span className="sr-only"> ({meta.label})</span>
+    </Badge>
+  );
+}
+
+/** Options for a GDPR tier filter, in order of seriousness. */
+export const GDPR_FILTER_OPTIONS: Array<{ value: 'ALL' | GDPRCategory; label: string }> = [
+  { value: 'ALL', label: 'All GDPR tiers' },
+  { value: 'SPECIAL_CATEGORY', label: 'Special category (Art 9)' },
+  { value: 'CRIMINAL_OFFENCE', label: 'Criminal offence (Art 10)' },
+  { value: 'ORDINARY_PERSONAL', label: 'Personal data (Art 4)' },
+  { value: 'CORPORATE_BUSINESS', label: 'Corporate / business' },
+  { value: 'CUSTOM', label: 'Custom' },
 ];
