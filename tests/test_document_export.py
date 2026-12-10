@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
 from docx import Document
-import fitz
+import pymupdf as fitz
 import openpyxl
 from pypdf import PdfReader
 

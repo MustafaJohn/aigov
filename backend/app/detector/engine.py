@@ -530,6 +530,8 @@ class DetectionEngine:
                             continue
                         if clean.isupper() and len(clean.split()) >= 2 and not has_org_indicator(clean):
                             continue
+                        if re.search(r"\s+[-–—]\s+(?:Your|My|Our|The|A|An|New|Update|Notice|Alert|Welcome|Confirmation|Receipt|Summary)\b", clean, re.IGNORECASE):
+                            continue
                         words = clean.split()
                         titled = words[0].strip(".,").lower() in TITLE_GENDER
                         celtic = len(words) in (2, 3) and bool(re.match(r"^(?:O'|Mc|Mac)[A-Z][a-z]+", words[-1]))

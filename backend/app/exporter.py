@@ -19,7 +19,7 @@ from docx.oxml.text.paragraph import CT_P
 from docx.shared import Inches, Pt, RGBColor
 from docx.table import Table
 from docx.text.paragraph import Paragraph as DocxParagraph
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 import openpyxl
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
