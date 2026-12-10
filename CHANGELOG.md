@@ -4,6 +4,26 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - Detector finds names by grammatical role: bare first names and unseen full names (Rishi)
+- **Decision:** A capitalised proper noun that fills a slot only a person fills is now a person candidate, read from spaCy's dependency parse: the subject of a verb of speech or thought ("Morgan said"), the object of a verb of contact ("Call Rowan Ashby", "met Imogen") or the object of "with/to/from" after one ("spoke with Harper", "heard from Theo"). A full name found this way is confident; a single name is uncertain, so the lawyer must decide on it before any AI call.
+- **Reason:** In a synthetic attendance note, "Harper" and "Rowan Ashby" went through unmasked and "Morgan" was masked as an organisation. spaCy's small model (kept for the 512 MB host limit) misses names it has not seen or labels them as places, but its parse of the sentence is still right. First and preferred names are direct identifiers (PERSONAL_DATA_SPECIFICATION.md §2A). Fixed by grammatical rules, not by listing names.
+- **Key Changes:**
+  - `backend/app/detector/engine.py`:
+    - new `person_role_spans()` with generic verb and preposition sets
+    - `_ner` adds role-found people, and the role replaces a one-word ORG/place label on the same words
+    - multi-word ORG/place labels ("Companies House") still win
+    - skipped: nouns with a determiner or possessive ("the Company agreed"), calendar words, labels, department words ("call Reception"), spans with an organisation word
+    - `NON_PERSON_ROLE_WORDS` gains common department words
+  - `tests/detection_cases.py`: 4 new cases (attendance note, first names that spaCy labels as places, request objects, places and days after contact verbs that must stay unmasked) and 1 same-person pair.
+- **Verification:**
+  - `make test`: pytest 228 passed. `tests/eval.py` passed with figures identical to the base commit (PERSON recall 100%, precision 98.3%). `tests/eval_ingestion.py`: 42/56 locally; the 14 failures are the known OCR checks without Tesseract.
+  - Entities detected on every document in `tests/synthetic/` and `tests/fixtures/lor.txt` are the same as before.
+  - Known limits:
+    - a company that is the subject of a speech verb with no organisation word ("Acme said") is now an uncertain PERSON (it was previously missed)
+    - a sentence-initial name that spaCy tags as a common noun ("Harper confirmed…") is still missed unless the name appears elsewhere in a person role
+
+---
+
 ## [2026-12-10] - Server-side outbound guard blocks by default; Claude Code project setup (Rishi)
 - **Decision:** `/api/llm/summarize` now blocks a request whenever the outbound guard finds client data still visible, unless an operator explicitly sets `ENABLE_OUTBOUND_GUARD=false`. Added shared project instructions and tooling so each task can run in its own short Claude Code session.
 - **Reason:** Blocking was opt-in (`ENABLE_OUTBOUND_GUARD` defaulted to false and was missing from `.env.example`), so a direct API call with a client's name in the instruction reached the AI even though the UI gate would have stopped it. That contradicted the fail-closed, Privacy by Design principle. Separately, project rules lived in a gitignored file and in long chat histories, so every new session had to be re-briefed.

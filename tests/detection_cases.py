@@ -129,6 +129,20 @@ CASES = [
          must_mask=["+44 (0) 20 7946 0958", "20-45-12", "12345678"], must_not_mask=["12 03 26"]),
     dict(name="pr5_common_words", text="Rose Grant gave evidence. Prices rose after the grant was made. Grant of probate followed.",
          must_mask=["Rose Grant"], must_not_mask=["rose", "grant"]),
+
+    # ---------------- Names spaCy's small model misses or mislabels; found by grammatical role ----------------
+    dict(name="attendance_note_first_names",
+         text="Meeting note. Spoke with Harper about the claim; Morgan said the deadline is Friday. Call Rowan Ashby later.",
+         must_mask=["Harper", "Morgan", "Rowan Ashby"], must_not_mask=["Meeting", "Friday", "Call"]),
+    dict(name="first_names_labelled_as_places",
+         text="I met Imogen on Tuesday and she said Theo had already emailed Priya. Imogen will call back.",
+         must_mask=["Imogen", "Theo", "Priya"], must_not_mask=["Tuesday"]),
+    dict(name="first_name_object_of_request",
+         text="Please ask Saoirse to send the bundle to Rowan Ashby by noon. Saoirse has the index.",
+         must_mask=["Saoirse", "Rowan Ashby"], must_not_mask=["Please", "noon"]),
+    dict(name="contact_verbs_not_places_or_days",
+         text="We met in Leicester on Monday and wrote to the Council in March. Call the office in London.",
+         must_mask=[], must_not_mask=["Leicester", "Monday", "March", "London"]),
 ]
 
 # Placeholder text each entity type should produce, and pairs that must share a placeholder.
@@ -140,6 +154,7 @@ SAME_PERSON = [
     ("defined_term", "Ashworth Care Homes Limited", "Ashworth"),
     ("possessive", "P. Smith", "Peter Smith"),
     ("name_of_address", "Oluwaseun Adeyemi", "Oluwaseun Adeyemi"),
+    ("attendance_note_first_names", "Rowan Ashby", "Rowan Ashby"),
 ]
 DIFFERENT_PEOPLE = [("relative_is_other_person", "Mrs Vance", "Jonathan Vance"), ("possessive", "Peter Smith", "John Smith"),
                     ("spouses", "Mrs Hale", "Daniel Hale"), ("surname_first", "SMITH, John", "PATEL, Meena")]
