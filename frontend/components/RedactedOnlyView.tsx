@@ -1,20 +1,10 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  ShieldCheck,
-  Copy,
-  Download,
-  Check,
-  FileText,
-  Layers,
-  ArrowRight,
-  ArrowLeft,
-  Lock,
-  Sparkles
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Columns2, Copy, Download, FileText, Lock, ShieldCheck } from 'lucide-react';
 import { Block, DetectedEntity } from '../lib/types';
 import { compileProtectedDocument, generateProtectedBlockText, downloadTextFile } from '../lib/restore';
+import { Button, cx, ProtectedText, Segmented } from './ui';
 
 interface RedactedOnlyViewProps {
   blocks: Block[];
@@ -40,6 +30,7 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
 
   const redactedText = compileProtectedDocument(blocks, entities, false);
   const activeCount = entities.filter((e) => e.is_active).length;
+  const unmaskedCount = entities.length - activeCount;
   const visibleBlocks = blocks.filter((b) => b.visibility === 'visible');
 
   const handleCopy = () => {
@@ -52,302 +43,168 @@ export const RedactedOnlyView: React.FC<RedactedOnlyViewProps> = ({
     downloadTextFile(redactedText, `redacted-${documentName}.txt`);
   };
 
-  const renderHighlightedProtectedText = (text: string) => {
-    const placeholderRegex = /(\[[A-Z_]+(?:\s+\d+)?\])/g;
-    const parts = text.split(placeholderRegex);
-    return parts.map((part, idx) => {
-      if (placeholderRegex.test(part)) {
-        const upper = part.toUpperCase();
-        let colorClasses = 'bg-slate-100 text-slate-800 border-slate-300';
-        if (upper.includes('PERSON')) {
-          colorClasses = 'bg-amber-100/90 text-amber-900 border-amber-300';
-        } else if (upper.includes('ORG') || upper.includes('COMPANY')) {
-          colorClasses = 'bg-sky-100/90 text-sky-900 border-sky-300';
-        } else if (upper.includes('CARD') || upper.includes('ACCOUNT') || upper.includes('IBAN')) {
-          colorClasses = 'bg-rose-100/90 text-rose-900 border-rose-300';
-        } else if (upper.includes('REF') || upper.includes('CLAIM') || upper.includes('MATTER') || upper.includes('IHS') || upper.includes('UTR')) {
-          colorClasses = 'bg-indigo-100/90 text-indigo-900 border-indigo-300';
-        } else if (upper.includes('POSTCODE') || upper.includes('ADDRESS')) {
-          colorClasses = 'bg-teal-100/90 text-teal-900 border-teal-300';
-        } else if (upper.includes('DATE') || upper.includes('DOB')) {
-          colorClasses = 'bg-purple-100/90 text-purple-900 border-purple-300';
-        } else if (upper.includes('AMOUNT') || upper.includes('MONEY') || upper.includes('CURRENCY')) {
-          colorClasses = 'bg-emerald-100/90 text-emerald-900 border-emerald-300';
-        }
-
-        return (
-          <span
-            key={`ph_${idx}`}
-            className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold border ${colorClasses} mx-0.5 shadow-2xs select-none`}
-          >
-            {part}
-          </span>
-        );
-      }
-      return <span key={`txt_${idx}`}>{part}</span>;
-    });
-  };
-
   const renderOriginalBlockText = (block: Block) => {
     const blockEntities = entities
       .filter((e) => e.block_id === block.id && e.is_active)
       .sort((a, b) => a.start - b.start);
-
-    if (blockEntities.length === 0) {
-      return <span>{block.text}</span>;
-    }
+    if (blockEntities.length === 0) return <span>{block.text}</span>;
 
     const elements: React.ReactNode[] = [];
     let lastIdx = 0;
-
     blockEntities.forEach((ent, i) => {
-      if (ent.start > lastIdx) {
-        elements.push(<span key={`txt_${i}`}>{block.text.substring(lastIdx, ent.start)}</span>);
-      }
+      if (ent.start > lastIdx) elements.push(<span key={`txt_${i}`}>{block.text.substring(lastIdx, ent.start)}</span>);
       elements.push(
-        <mark
-          key={`ent_${ent.id}`}
-          className="bg-amber-100 text-amber-900 border border-amber-300 px-1 py-0.5 rounded text-xs font-medium"
-        >
+        <mark key={`ent_${ent.id}`} className="rounded-[3px] bg-exposed-tint px-0.5 text-ink shadow-[inset_0_-2px_0_var(--color-exposed-line)]">
           {ent.text}
         </mark>
       );
       lastIdx = ent.end;
     });
-
-    if (lastIdx < block.text.length) {
-      elements.push(<span key="txt_end">{block.text.substring(lastIdx)}</span>);
-    }
-
+    if (lastIdx < block.text.length) elements.push(<span key="txt_end">{block.text.substring(lastIdx)}</span>);
     return elements;
   };
 
+  const ProceedButton = onProceedToAI ? (
+    <Button
+      variant="primary"
+      onClick={onProceedToAI}
+      disabled={aiLocked}
+      icon={aiLocked ? <Lock className="h-4 w-4" /> : undefined}
+      aria-describedby={aiLocked ? 'protected-ai-locked' : undefined}
+    >
+      Continue to Ask AI
+      {!aiLocked && <ArrowRight aria-hidden="true" className="h-4 w-4" />}
+    </Button>
+  ) : null;
+
   return (
-    <div className="space-y-4 max-w-6xl mx-auto">
-      {/* Top Action Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Left: Stage Title & Stats */}
-        <div className="flex items-center space-x-3 flex-wrap gap-2">
-          <div className="flex items-center space-x-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              Stage 2: Redacted Document Inspection
-            </span>
+    <div className="space-y-4">
+      {/* Assurance summary: the one thing to read before anything leaves the firm */}
+      <section
+        aria-labelledby="assurance-heading"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-seal-line bg-seal-tint px-4 py-3"
+      >
+        <div className="flex gap-3">
+          <ShieldCheck aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-seal" />
+          <div>
+            <h2 id="assurance-heading" className="text-[15px] font-semibold text-seal-strong">
+              This is exactly what an AI model would receive
+            </h2>
+            <p className="text-sm text-ink">
+              {activeCount} item{activeCount === 1 ? '' : 's'} masked
+              {unmaskedCount > 0 ? (
+                <>
+                  , <strong className="font-semibold text-caution">{unmaskedCount} left as written</strong> by your choice
+                </>
+              ) : (
+                ''
+              )}
+              . The outbound guard checks it again when you send.
+            </p>
           </div>
-          <span className="text-slate-300 hidden sm:inline">|</span>
-          <span className="text-xs text-slate-600">
-            <span className="font-semibold text-slate-900">{activeCount}</span> PII items masked
-          </span>
-          <span className="text-[10px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-            ✓ SRA & GDPR Ready
-          </span>
         </div>
-
-        {/* Right: Mode Toggle & Actions */}
-        <div className="flex items-center space-x-2 flex-wrap gap-2">
-          {/* Mode Switcher */}
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode('clean')}
-              className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md font-medium transition-all cursor-pointer ${
-                viewMode === 'clean'
-                  ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Redacted Document</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('comparison')}
-              className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md font-medium transition-all cursor-pointer ${
-                viewMode === 'comparison'
-                  ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Side-by-Side Comparison</span>
-            </button>
-          </div>
-
+        <div className="flex flex-wrap items-center gap-2">
           {onBackToReview && (
-            <button
-              type="button"
-              onClick={onBackToReview}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Review</span>
-            </button>
+            <Button size="sm" variant="ghost" icon={<ArrowLeft className="h-4 w-4" />} onClick={onBackToReview}>
+              Back to review
+            </Button>
           )}
+          {ProceedButton}
+        </div>
+        {aiLocked && (
+          <p id="protected-ai-locked" className="w-full text-sm text-caution">
+            <Lock aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />
+            {gateReason || 'Resolve the intake notices before using AI.'}
+          </p>
+        )}
+      </section>
 
-          <button
-            type="button"
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          label="View"
+          value={viewMode}
+          onChange={setViewMode}
+          options={[
+            { value: 'clean', label: 'Protected copy', icon: <FileText className="h-3.5 w-3.5" /> },
+            { value: 'comparison', label: 'Compare with original', icon: <Columns2 className="h-3.5 w-3.5" /> },
+          ]}
+        />
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={copied ? <Check className="h-4 w-4 text-seal" /> : <Copy className="h-4 w-4" />}
             onClick={handleCopy}
-            className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
-            <span>{copied ? 'Copied' : 'Copy Text'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="flex items-center space-x-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 text-slate-500" />
-            <span>Download .txt</span>
-          </button>
-
-          {onProceedToAI && (
-            <button
-              type="button"
-              onClick={onProceedToAI}
-              disabled={aiLocked}
-              title={aiLocked ? (gateReason || 'Resolve intake warnings before proceeding to AI') : 'Proceed to AI Legal Studio'}
-              className={`flex items-center space-x-1.5 text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-colors cursor-pointer ${
-                aiLocked
-                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-              }`}
-            >
-              {aiLocked ? <Lock className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>Proceed to AI Legal Studio</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
+            <span aria-live="polite">{copied ? 'Copied' : 'Copy text'}</span>
+          </Button>
+          <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} onClick={handleDownload}>
+            Download .txt
+          </Button>
         </div>
       </div>
 
-      {/* Main Content Area */}
       {viewMode === 'clean' ? (
-        /* Single Document Paper Canvas */
-        <div className="bg-slate-100/60 border border-slate-200 rounded-xl p-4 sm:p-8 flex justify-center overflow-y-auto max-h-[740px]">
-          <div className="w-full max-w-4xl bg-white shadow-xs border border-slate-200/90 rounded-xl p-8 sm:p-14 min-h-[600px] select-text">
-            <div className="border-b border-slate-100 pb-4 mb-6 flex items-center justify-between text-xs text-slate-400">
-              <span className="font-mono uppercase tracking-wider text-[11px] text-slate-500 font-semibold">
-                Protected Document • {documentName}
+        <div className="rounded-lg border border-line bg-vellum px-3 py-6 sm:px-8 sm:py-10">
+          <article
+            aria-label="Protected copy"
+            className="mx-auto max-w-[68ch] rounded-md border border-line bg-surface px-5 py-8 shadow-raise sm:px-12 sm:py-12"
+          >
+            <p className="mb-6 flex flex-wrap justify-between gap-2 border-b border-line pb-3 text-xs text-muted">
+              <span className="font-medium text-ink">Protected copy of {documentName}</span>
+              <span className="tabular-nums">
+                {redactedText.length.toLocaleString('en-GB')} characters · {visibleBlocks.length} sections
               </span>
-              <span>{redactedText.length} characters • {visibleBlocks.length} blocks</span>
-            </div>
-
+            </p>
             <div className="space-y-4">
-              {visibleBlocks.map((block) => {
-                const protectedBlockText = generateProtectedBlockText(block, entities);
-                return (
-                  <div
-                    key={block.id}
-                    className="text-[14.5px] leading-[1.8] text-slate-800 tracking-[-0.01em] font-sans"
-                  >
-                    {renderHighlightedProtectedText(protectedBlockText)}
-                  </div>
-                );
-              })}
+              {visibleBlocks.map((block) => (
+                <p key={block.id} className="whitespace-pre-wrap font-serif text-[16.5px] leading-[1.75] text-ink">
+                  <ProtectedText text={generateProtectedBlockText(block, entities)} />
+                </p>
+              ))}
             </div>
-          </div>
+          </article>
         </div>
       ) : (
-        /* Side-by-Side Comparison View */
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 h-[740px]">
-          {/* Left: Original with Highlight Badges */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xs flex flex-col h-full">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Original Document (With Highlights)
-                </h4>
-              </div>
-              <span className="text-[11px] text-slate-500">Unmasked Source</span>
-            </div>
-
-            <div className="p-4 sm:p-6 bg-slate-50/70 overflow-y-auto flex-1 select-text">
-              <div className="bg-white border border-slate-200/80 rounded-lg p-6 shadow-xs space-y-4 min-h-full">
-                {visibleBlocks.map((block) => (
-                  <div
-                    key={block.id}
-                    className="text-[14px] leading-[1.75] text-slate-800 tracking-[-0.01em]"
-                  >
-                    {renderOriginalBlockText(block)}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Right: Protected Redacted Document */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xs flex flex-col h-full">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Protected Document (Typed Placeholders)
-                </h4>
-              </div>
-              <span className="text-[10px] font-mono font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                Safe for AI
-              </span>
-            </div>
-
-            <div className="p-4 sm:p-6 bg-slate-50/70 overflow-y-auto flex-1 select-text">
-              <div className="bg-white border border-slate-200/80 rounded-lg p-6 shadow-xs space-y-4 min-h-full">
-                {visibleBlocks.map((block) => {
-                  const protectedBlockText = generateProtectedBlockText(block, entities);
-                  return (
-                    <div
-                      key={block.id}
-                      className="text-[14px] leading-[1.75] text-slate-800 tracking-[-0.01em]"
-                    >
-                      {renderHighlightedProtectedText(protectedBlockText)}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <ComparePane title="Original" note="Stays inside the firm" tone="exposed">
+            {visibleBlocks.map((block) => (
+              <p key={block.id} className="whitespace-pre-wrap">
+                {renderOriginalBlockText(block)}
+              </p>
+            ))}
+          </ComparePane>
+          <ComparePane title="Protected copy" note="What AI receives" tone="seal">
+            {visibleBlocks.map((block) => (
+              <p key={block.id} className="whitespace-pre-wrap">
+                <ProtectedText text={generateProtectedBlockText(block, entities)} />
+              </p>
+            ))}
+          </ComparePane>
         </div>
       )}
-
-      {/* Bottom Assurance & Navigation Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-        <div className="flex items-center space-x-2 text-slate-600">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
-          <span>
-            <strong className="text-slate-800">Deterministic Redaction Assurance:</strong> Contains zero unmasked client identifiers. Safe to transmit to external models.
-          </span>
-        </div>
-
-        <div className="flex items-center space-x-2 flex-shrink-0">
-          {onBackToReview && (
-            <button
-              type="button"
-              onClick={onBackToReview}
-              className="text-xs font-semibold text-slate-600 hover:text-slate-900 hover:underline px-2 py-1 cursor-pointer"
-            >
-              ← Back to Review
-            </button>
-          )}
-
-          {onProceedToAI && (
-            <button
-              type="button"
-              onClick={onProceedToAI}
-              disabled={aiLocked}
-              className={`flex items-center space-x-1.5 text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-colors cursor-pointer ${
-                aiLocked
-                  ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
-                  : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-              }`}
-            >
-              <span>Proceed to AI Legal Studio</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
     </div>
   );
 };
+
+function ComparePane({
+  title,
+  note,
+  tone,
+  children,
+}: {
+  title: string;
+  note: string;
+  tone: 'exposed' | 'seal';
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:h-[calc(100dvh-330px)] lg:min-h-[480px]">
+      <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
+        <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        <span className={cx('text-xs font-medium', tone === 'seal' ? 'text-seal-strong' : 'text-exposed')}>{note}</span>
+      </header>
+      <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5 font-serif text-[15.5px] leading-[1.7] text-ink">{children}</div>
+    </section>
+  );
+}
