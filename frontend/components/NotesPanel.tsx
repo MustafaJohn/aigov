@@ -218,7 +218,7 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
                   </label>
                   <select
                     value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as any)}
+                    onChange={(e) => setNewCategory(e.target.value as LegalNote['category'])}
                     className="w-full text-xs px-3 py-2 rounded-lg border border-[#e9e9e7] focus:outline-none focus:ring-1 focus:ring-[#37352f] bg-white text-[#37352f]"
                   >
                     <option value="General">📝 General</option>

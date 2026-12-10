@@ -9,6 +9,7 @@ export interface Block {
   type: string;
   text: string;
   visibility: 'visible' | 'hidden' | 'deleted' | 'metadata' | 'non_printing';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors Dict[str, Any] in backend/app/models.py
   locator: Record<string, any>;
   spans?: Span[];
   confidence?: number;

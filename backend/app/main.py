@@ -161,7 +161,8 @@ async def summarize(request: SummarizeRequest):
             error=message,
         )
 
-    enable_outbound_guard = os.getenv("ENABLE_OUTBOUND_GUARD", "false").strip().lower() == "true"
+    # Fail closed: the guard blocks unless an operator explicitly sets ENABLE_OUTBOUND_GUARD=false.
+    enable_outbound_guard = os.getenv("ENABLE_OUTBOUND_GUARD", "true").strip().lower() != "false"
     if enable_outbound_guard:
         if not outbound_res.passed:
             found = outbound_res.leaked_items + [f"{p} (in your instruction)" for p in outbound_res.prompt_leaks]

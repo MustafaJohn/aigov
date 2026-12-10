@@ -53,8 +53,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         entities,
         notes,
       });
-    } catch (err: any) {
-      setExportError(err.message || 'Failed to export document.');
+    } catch (err: unknown) {
+      setExportError((err instanceof Error && err.message) || 'Failed to export document.');
     } finally {
       setExportingFormat(null);
     }

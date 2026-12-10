@@ -87,7 +87,95 @@ PARENTHETICAL_ROLE_REGEX = re.compile(
     rf"({_ROLE_NAME})[ \t]*\((?:Executive|Employee|Director|Partner|Witness|Client|Claimant|Respondent|Defendant)\)"
 )
 NON_PERSON_ROLE_WORDS = {"human", "resources", "team", "department", "division", "not", "provided", "applicable",
-                         "unknown", "none", "corporate", "commercial", "litigation", "finance", "legal"}
+                         "unknown", "none", "corporate", "commercial", "litigation", "finance", "legal",
+                         "reception", "accounts", "admin", "support", "payroll", "compliance", "management", "security",
+                         "facilities", "operations", "sales", "marketing", "procurement", "it", "hr"}
+
+def _verb_forms(*bases: str) -> Set[str]:
+    """'call' -> call, calls, called, calling (the pipeline runs without a lemmatizer)."""
+    out: Set[str] = set()
+    for b in bases:
+        stem = b[:-1] if b.endswith("e") else b
+        out |= {b, b + "s", stem + "ed", stem + "ing"}
+    return out
+
+
+# Grammatical slots that only a person fills. spaCy's small model often misses a bare first name
+# or a full name it has not seen ('Harper', 'Rowan Ashby'), or labels it a place or organisation
+# ('met Imogen' -> GPE, 'Morgan said' -> ORG). Its parse is still right, so the role decides.
+# Subject of a verb of speech or thought: 'Morgan said', 'Harper confirmed'
+PERSON_SUBJECT_VERBS = _verb_forms(
+    "say", "tell", "speak", "explain", "confirm", "agree", "ask", "reply", "state", "admit", "deny",
+    "complain", "insist", "allege", "testify", "recall", "remember", "believe", "think", "feel", "mention",
+    "email", "phone", "call", "telephone", "text", "resign", "attend", "instruct", "apologise", "apologize",
+) | {"said", "told", "spoke", "spoken", "thought", "felt", "rang", "wrote", "written", "met", "says"}
+# Object of a verb of contact: 'Call Rowan Ashby', 'met Imogen', 'emailed Priya', 'ask Saoirse'
+PERSON_OBJECT_VERBS = _verb_forms(
+    "call", "phone", "telephone", "ring", "email", "text", "ask", "tell", "contact", "instruct", "advise",
+    "interview", "remind", "thank", "inform", "chase", "introduce", "meet", "message", "cc", "copy", "brief",
+) | {"met", "told", "rang", "copied", "ccd", "cc'd"}
+# Object of a preposition after a verb or noun of contact: 'spoke with Harper', 'wrote to Rowan Ashby',
+# 'heard from Theo', 'a call from Priya'
+PERSON_PREP_HEADS = {
+    "with": _verb_forms("speak", "talk", "meet", "agree", "chat", "liaise") | {"spoke", "spoken", "met", "meeting", "call", "conversation", "discussion"},
+    "to": _verb_forms("speak", "talk", "write", "send", "email", "explain", "say", "forward", "hand", "give", "report",
+                      "complain", "introduce", "reply", "pass") | {"spoke", "spoken", "wrote", "written", "sent", "said", "gave", "given", "letter", "email", "message"},
+    "from": _verb_forms("hear", "receive") | {"heard", "call", "email", "letter", "message", "text", "note", "visit"},
+}
+_CALENDAR_WORD = re.compile(
+    r"^(?:mon|tues|wednes|thurs|fri|satur|sun)day$|^(?:january|february|march|april|may|june|july|august|september|october|november|december)$",
+    re.IGNORECASE)
+_NON_NAME_ENTS = {"DATE", "TIME", "MONEY", "PERCENT", "QUANTITY", "ORDINAL", "CARDINAL", "LAW", "NORP", "LANGUAGE", "EVENT", "WORK_OF_ART", "PRODUCT"}
+
+
+def _title_case_word(w: str) -> bool:
+    return len(w) >= 2 and w[0].isupper() and any(c.islower() for c in w[1:])
+
+
+def person_role_spans(doc) -> List[Tuple[int, int]]:
+    """
+    Character spans of proper nouns that fill a person-only slot in the parse (see the verb sets
+    above). The span is the noun plus the proper-noun compounds before it ('Rowan Ashby'). Words in
+    capitals, calendar words, labels and spans with an organisation word are never returned.
+    """
+    spans: List[Tuple[int, int]] = []
+    for tok in doc:
+        if tok.dep_ in ("compound", "flat") and tok.head.pos_ == "PROPN":
+            continue                                            # the head of the name decides
+        head = tok.head
+        role = False
+        if tok.dep_ in ("nsubj", "nsubjpass") and head.lower_ in PERSON_SUBJECT_VERBS:
+            role = True
+        elif tok.dep_ in ("dobj", "dative", "iobj") and head.lower_ in PERSON_OBJECT_VERBS:
+            role = True
+        elif tok.dep_ == "pobj" and head.dep_ == "prep" and head.lower_ in PERSON_PREP_HEADS \
+                and head.head.lower_ in PERSON_PREP_HEADS[head.lower_]:
+            role = True
+        if not role:
+            continue
+        # Mid-sentence capitals mark a name even when the tagger says NOUN; at a sentence start only PROPN does
+        if tok.pos_ != "PROPN" and not (tok.pos_ == "NOUN" and not tok.is_sent_start):
+            continue
+        if any(c.dep_ in ("det", "poss") for c in tok.children):
+            continue                                            # 'the Company agreed', 'our Client said': a role, not a name
+        name = [tok]
+        i = tok.i - 1
+        while i >= 0 and doc[i].pos_ == "PROPN" and doc[i].dep_ in ("compound", "flat") and doc[i].head.i in {t.i for t in name}:
+            name.insert(0, doc[i])
+            i -= 1
+        words = [t.text for t in name]
+        if not all(_title_case_word(w) for w in words) or any(t.is_stop for t in name):
+            continue
+        if any(_CALENDAR_WORD.match(w) or w.lower() in LABEL_WORDS or w.lower() in NON_PERSON_ROLE_WORDS for w in words):
+            continue
+        if any(t.ent_type_ in _NON_NAME_ENTS for t in name):
+            continue
+        text = doc.text[name[0].idx:name[-1].idx + len(name[-1].text)]
+        if has_org_indicator(text) or PUBLIC_VENUE_OR_CLAUSE.search(text):
+            continue
+        spans.append((name[0].idx, name[-1].idx + len(name[-1].text)))
+    return spans
+
 
 _CAPS_WORD = re.compile(r"(?<![\w'’-])[A-ZÀ-Þ][A-ZÀ-Þ'’\-]+(?![\w'’-])")
 
@@ -357,9 +445,26 @@ class DetectionEngine:
 
         for idx, ((bid, original), doc) in enumerate(zip(items + caps_items, docs)):
             from_caps_pass = idx >= len(items)
+            # A multi-word ORG/place label ('Companies House') is more reliable than the role, so it
+            # stands; a one-word label on a name ('Morgan' -> ORG, 'Imogen' -> GPE) gives way.
+            roles = [] if from_caps_pass else [
+                r for r in person_role_spans(doc)
+                if not any(ent.label_ != "PERSON" and len(ent) >= 2 and _overlaps((ent.start_char, ent.end_char), r) for ent in doc.ents)
+            ]
+            for s, e in roles:
+                if any(ent.label_ == "PERSON" and ent.start_char <= s and e <= ent.end_char for ent in doc.ents):
+                    continue                                  # spaCy already has this person
+                text = original[s:e]
+                full = len(text.split()) >= 2
+                cand = _entity(bid, s, e, text, "PERSON", 0.88 if full else 0.75, "confident" if full else "uncertain")
+                ner_ids.add(cand.id)
+                out.append(cand)
             for ent in doc.ents:
                 if from_caps_pass and ent.label_ != "PERSON":
                     continue
+                if ent.label_ != "PERSON" and any(_overlaps((ent.start_char, ent.end_char), r) for r in roles) \
+                        and not has_org_indicator(ent.text):
+                    continue                                  # 'met Imogen' (GPE), 'Morgan said' (ORG): the role wins
                 for seg_text, seg_start in self._split_lines(original[ent.start_char:ent.end_char], ent.start_char):
                     clean = re.sub(r"\s*\([^)]*\)?", "", seg_text)
                     clean = re.sub(r"^[•\-\*\s|:]+|[•\-\*\s|:]+$", "", clean).strip()
