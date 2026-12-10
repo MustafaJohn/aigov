@@ -4,6 +4,29 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - Detector bug fixes, classification refactor, in-place export/preview, and UI/UX streamlining (Amaan)
+- **Decision:** Fixed 9 detector/classification bugs from code review and lawyer feedback, extracted domain vocabularies into a dedicated data module, added in-place formatting-preserving export and preview for PDF/DOCX/XLSX, and streamlined the review/export UI.
+- **Key Changes:**
+  - **Detector & pattern fixes (`backend/app/detector/patterns.py`, `engine.py`, `vocab.py`):**
+    - `MONETARY_AMOUNT` allows variable decimals (`(?:\.\d+)?`) so amounts like `£4.2m` and `£1.8 million` are not truncated; `COMPANY_VALUATION` moves `\b` inside the unit alternation so percentages (`35%`, `12.5 %`) match and captures only the value (`6x`, `35%`) rather than the label.
+    - Moved capital-letter name patterns outside `(?i:...)` groups in `OPINION_ALLEGATION` and `INDIRECT_IDENTIFIER`, and required `am|pm|hrs` for dot-separated times so interest rates (`4.25 per cent`) do not match.
+    - Guarded `HEALTH_DATA` (`prescribed`, `living with`, `experiencing`) and `CRIMINAL_DATA` (`charged with` + clause-boundary lookahead) against ordinary legal English; added standalone health terms (`depression`, `anxiety`, `stroke`, `dementia`, `HIV`, `psychiatrist`, etc.).
+    - `_ner` keeps multi-word lowercase `PERSON` names at `uncertain`, `_expand_lowercase_names` extends overlapping `PERSON` candidates instead of skipping, `_drop_public` drops `REFERENCE`/`MATTER_REF` wholly inside public spans, `SORT_CODE` requires banking/account context (preventing `dd-mm-yy` date matches), and `_org_aliases` skips stems tagged `GPE`/`LOC` by NER.
+    - Context-aware `classify_gdpr_category` using sentence context for `MONETARY_AMOUNT` and `ORGANISATION` (sole traders vs corporate entities), narrowed `EMOTIONAL_STATE_RE` (removed `cope`, `wellbeing`, bare `mental`), and defaulted `OPINION_ALLEGATION` and `INDIRECT_IDENTIFIER` to `uncertain`.
+    - Extracted health, religion, trade-union, UK bank, and amount cue lists to `backend/app/detector/vocab.py`; deduplicated `_LOWER_ROLE_NAME_RE` into `ROLE_PREFIX_REGEX` and removed test-fitted filters in `engine.py`.
+  - **In-place export & formatted preview (`backend/app/source_store.py`, `exporter.py`, `main.py`, `frontend/components/FormattedPreview.tsx`, `RedactedOnlyView.tsx`, `ExportModal.tsx`):**
+    - Stored uploaded bytes per `doc_id` in `source_store.py` so PDFs (via PyMuPDF) and Word `.docx` files are redacted in place without losing original formatting, fonts, or tables, and exposed `POST /api/documents/preview` for formatted PDF/DOCX/XLSX previews in `RedactedOnlyView`.
+  - **UI/UX streamlining (`SideBySideReview.tsx`, `GateBanner.tsx`, `TopBar.tsx`, `DocumentHeader.tsx`, `ui.tsx`, `restore.ts`, `page.tsx`):**
+    - Removed GDPR article citations (`Art 4`, `Art 9`, `Art 10`) and separated custom category fields (`Personal data`, `Profession & employment`, `Health records`, `Special category`, `Criminal background`, `Corporate / business`, `Custom`) per `PERSONAL_DATA_SPECIFICATION.md`.
+    - Enabled re-selecting highlighted text and changing entity categories inline in the **Detected items** panel.
+    - Unified all `Save protected copy` actions into `ExportModal` (Word, PDF, Text) and removed the duplicate inline download bar.
+    - Removed the `READY_WITH_WARNINGS` intake-notice acknowledgement gate, `<CustodyRail />` progress bar, `Quick ask` button, `Sections` / `Masked X of Y` header counters, `Include hidden sections` toggle, and `Mask something the scan missed` form.
+- **Verification:**
+  - `tests/test_detection_regressions.py` passed; `tests/test_gdpr_personal_data.py` (10/10), `tests/test_lawyer_feedback_detection.py` (8/8), and `tests/test_document_export.py` (6/6) passed; `tests/eval.py` passed (105/105, 100.0% recall, 98.1% precision).
+  - `frontend/`: `npm run lint` and `npx tsc --noEmit` passed (0 errors, 0 warnings).
+
+---
+
 ## [2026-12-10] - UI/UX redesign: custody rail, privacy-state colours, accessible workspace (Rishi)
 - **Decision:** Rebuilt the frontend around the document's chain of custody. A rail under the top bar shows Upload → Review → Protected copy → **outbound guard on the firm boundary** → Ask AI → Restore in your browser, and every screen uses one colour language for privacy state: ochre for original personal data that stays inside the firm, teal for placeholders that may leave it, violet for items the solicitor added, amber for anything that needs a decision. Frontend only: no backend, API, schema or data-shape changes.
 - **Reason:** The old Notion-style UI duplicated navigation (sidebar and tabs), used emoji as icons, hid the guard state, and did not show clearly what leaves the firm. Several controls were mouse-only (clickable highlights, modals without focus handling), and the review screen dropped line breaks. Two UI/UX skills were added to guide the work.
