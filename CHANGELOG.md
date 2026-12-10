@@ -4,6 +4,46 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - UI/UX redesign: custody rail, privacy-state colours, accessible workspace (Rishi)
+- **Decision:** Rebuilt the frontend around the document's chain of custody. A rail under the top bar shows Upload → Review → Protected copy → **outbound guard on the firm boundary** → Ask AI → Restore in your browser, and every screen uses one colour language for privacy state: ochre for original personal data that stays inside the firm, teal for placeholders that may leave it, violet for items the solicitor added, amber for anything that needs a decision. Frontend only: no backend, API, schema or data-shape changes.
+- **Reason:** The old Notion-style UI duplicated navigation (sidebar and tabs), used emoji as icons, hid the guard state, and did not show clearly what leaves the firm. Several controls were mouse-only (clickable highlights, modals without focus handling), and the review screen dropped line breaks. Two UI/UX skills were added to guide the work.
+- **Key Changes:**
+  - `.claude/skills/frontend-design` (Anthropic, Apache-2.0, copied unmodified) and `.claude/skills/ui-ux-pro-max` (nextlevelbuilder, MIT, SKILL.md and markdown references only; its scripts and data were left out on purpose).
+  - `frontend/app/globals.css`, `layout.tsx`: Tailwind v4 design tokens (privacy-state palette, radii, shadows), Public Sans for the UI, Source Serif 4 for document text, IBM Plex Mono for placeholder tokens, global focus ring, reduced-motion support. `layout.tsx` no longer uses the generated `LayoutProps` type, which fixes the known `tsc` error on `main`.
+  - `frontend/components/ui.tsx` (new): Button, IconButton (an accessible name is required), Badge, Token, ProtectedText, Panel, Segmented (radio group), Dialog (focus trap, Escape, focus returns to the opener), shared input styles and entity-type labels.
+  - `frontend/components/CustodyRail.tsx` (new): workflow steps with the guard state (`AI blocked` / `Review needed` / `Clear to send`) derived from the existing `gatePassed` logic. Ask AI stays disabled until the guard is clear.
+  - Every screen redesigned: intake (plain-language promise and "what happens to your document"), review (serif document, highlights are keyboard buttons with `aria-pressed`, line breaks kept, mask/unmask switches, uncertain-items gate first, hidden-sections option shown), protected copy (an "exactly what AI receives" assurance plus a compare view), Ask AI (provider radio cards, "What the AI sees", answers restored in the browser by default), detected items table, notes, export (files containing personal data are labelled), Quick ask drawer.
+  - Behaviour fixes inside the frontend: the Quick ask drawer now shows a locked state when the gate is closed and restores names in its answers using `lib/restore.ts`; case notes open from the sidebar and work without a document; the sidebar is an overlay on small screens; placeholder chips now match multi-word types such as `[NI NUMBER 1]`.
+  - `frontend/components/Header.tsx` removed (unused). `frontend/lib/types.ts`: lint comment only, no type change.
+  - **Brought up to date with `main`:** these features from `main` were rebuilt in the new design rather than merged line by line:
+    - **Exports:** `.docx`/`.pdf`/`.txt` exports (placeholders or blacked out, optional case notes) in the Export dialog and the protected-copy view. The exports now report errors; `main`'s protected-copy download failed silently.
+    - **AI prompts:**
+      - a practice-area lens, detected from the document and overridable per document; it is derived rather than set in an effect, so an override cannot carry over to the next document
+      - task presets in categories, which fill the prompt box for review before sending; Enter sends
+      - the preset name shown on the question
+      - failed answers marked "Not sent", with no copy or save actions
+    - **GDPR tiers:** a GDPR tier badge, filter and CSV column, and custom categories with their own GDPR tier, created from the side panel or the selection popover.
+    - **Intake notices:** the acknowledgement sits below the workspace, as on `main`, with "Action required · AI locked" wording; the lock reason points to it.
+  - **Layout fixes found while checking the merge:**
+    - the selection popover is placed against its real height, so its controls no longer fall off-screen
+    - the add-term field and the filter search no longer collapse in the narrow side panel at 1024px
+    - preset titles no longer clip
+- **Verification:**
+  - After merging `main`: pytest 239 passed; `tests/eval.py` passed (PERSON recall 100%, precision 98.3%); `npm run lint` and `npx tsc --noEmit` clean (0 errors, 0 warnings).
+  - Browser check of the merged UI with synthetic documents only:
+    - custom category created from the panel and from the popover (`[PRIVILEGE 1]`, `[DEAL TERMS 1]`)
+    - GDPR filter
+    - Word/PDF/Text export from both places: all returned 200 with the right file type; downloads stubbed in the page
+    - practice-area detection, presets and the Enter-to-send error path ("Nothing was sent")
+    - a hidden-content PDF: notices plus 4 uncertain items keep AI locked until both are resolved
+    - Quick ask, detected items, 1440, 1024 and 375px widths
+  - Before the merge, backend tests (run unchanged): 211 passed. `tests/eval.py` passed. `tests/eval_ingestion.py`: 42/56, the 14 failures are the known OCR checks on a machine without Tesseract.
+  - `npm run lint`: clean. `npx tsc --noEmit`: clean, including `layout.tsx`.
+  - Checked in the browser against the local API using synthetic documents only (`syntheticSamples.ts` and a synthetic meeting note): upload, review, keyboard unmask, select-to-mask popover, uncertain-item gate locking Ask AI and Quick ask, then unlocking, protected copy, compare view, detected items, notes, export dialog, Quick ask drawer, and 390px mobile. Before/after screenshots were captured at 1440px and 390px.
+  - Not verified: a full AI round trip with a real provider (no API keys on this machine, and the UI hides the demo tier), so restored answers were not seen in the browser.
+
+---
+
 ## [2026-12-10] - Detector finds names by grammatical role: bare first names and unseen full names (Rishi)
 - **Decision:** A capitalised proper noun that fills a slot only a person fills is now a person candidate, read from spaCy's dependency parse: the subject of a verb of speech or thought ("Morgan said"), the object of a verb of contact ("Call Rowan Ashby", "met Imogen") or the object of "with/to/from" after one ("spoke with Harper", "heard from Theo"). A full name found this way is confident; a single name is uncertain, so the lawyer must decide on it before any AI call.
 - **Reason:** In a synthetic attendance note, "Harper" and "Rowan Ashby" went through unmasked and "Morgan" was masked as an organisation. spaCy's small model (kept for the 512 MB host limit) misses names it has not seen or labels them as places, but its parse of the sentence is still right. First and preferred names are direct identifiers (PERSONAL_DATA_SPECIFICATION.md §2A). Fixed by grammatical rules, not by listing names.

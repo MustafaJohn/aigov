@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Sidebar } from '../components/Sidebar';
 import { TopBar } from '../components/TopBar';
 import { DocumentHeader } from '../components/DocumentHeader';
@@ -13,6 +13,7 @@ import { AICopilotDrawer } from '../components/AICopilotDrawer';
 import { EntityDatabaseTable } from '../components/EntityDatabaseTable';
 import { NotesPanel } from '../components/NotesPanel';
 import { ExportModal } from '../components/ExportModal';
+import { CustodyRail, GateState } from '../components/CustodyRail';
 import { CustomAnnotationCategory, DocumentIR, DetectedEntity, GDPRCategory, LegalNote, PracticeArea } from '../lib/types';
 import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory, downloadTextFile } from '../lib/restore';
 import { detectPracticeArea } from '../lib/prompts';
@@ -39,6 +40,7 @@ const DEFAULT_NOTES: LegalNote[] = [
 export default function Home() {
   const [activeView, setActiveView] = useState<'intake' | 'review' | 'redacted_only' | 'ai' | 'notes' | 'database'>('intake');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState<boolean>(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState<boolean>(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
 
@@ -52,9 +54,19 @@ export default function Home() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string>('demo');
-  const [practiceArea, setPracticeArea] = useState<PracticeArea>('general');
-  const [detectedPracticeArea, setDetectedPracticeArea] = useState<PracticeArea>('general');
   const [customCategories, setCustomCategories] = useState<CustomAnnotationCategory[]>([]);
+
+  // Practice area: detected from the document; the lawyer can override it for this document only.
+  const detectedPracticeArea = useMemo<PracticeArea>(
+    () => (docIR?.blocks?.length ? detectPracticeArea(docIR.blocks.map((b) => b.text).join('\n')).practiceArea : 'general'),
+    [docIR]
+  );
+  const [practiceAreaOverride, setPracticeAreaOverride] = useState<{ docId: string; area: PracticeArea } | null>(null);
+  const practiceArea: PracticeArea =
+    docIR && practiceAreaOverride?.docId === docIR.doc_id ? practiceAreaOverride.area : detectedPracticeArea;
+  const handlePracticeAreaChange = (area: PracticeArea) => {
+    if (docIR) setPracticeAreaOverride({ docId: docIR.doc_id, area });
+  };
 
   const handleAddCustomCategory = (name: string, gdprCategory: GDPRCategory): CustomAnnotationCategory | null => {
     const clean = name.trim();
@@ -72,19 +84,6 @@ export default function Home() {
     return created;
   };
 
-  useEffect(() => {
-    if (!docIR?.blocks?.length) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets once per document load, not on every render
-      setDetectedPracticeArea('general');
-      setPracticeArea('general');
-      return;
-    }
-    const text = docIR.blocks.map((b) => b.text).join('\n');
-    const detected = detectPracticeArea(text);
-    setDetectedPracticeArea(detected.practiceArea);
-    setPracticeArea(detected.practiceArea);
-  }, [docIR]);
-
   // Fail-safe gate state. AI dispatch is only possible when gatePassed is true.
   const [gateAcknowledged, setGateAcknowledged] = useState<boolean>(false);
   const [unresolvedUncertain, setUnresolvedUncertain] = useState<number>(0);
@@ -97,7 +96,7 @@ export default function Home() {
   const gateReason = gateBlocked
     ? 'This document is blocked at intake and cannot be sent to an AI provider.'
     : gateNeedsAck
-      ? 'Review the intake notices and confirm them before AI dispatch.'
+      ? 'Read the intake notices below the document and confirm them before using AI.'
       : unresolvedUncertain > 0
         ? `Confirm or dismiss ${unresolvedUncertain} uncertain item(s) in the review screen first.`
         : null;
@@ -112,14 +111,15 @@ export default function Home() {
     setActiveView(v);
   };
 
-  // Load notes from localStorage on mount
+  // Load notes from localStorage on mount. This must run after hydration (localStorage is browser-only),
+  // so the one-off setState here is intended.
   useEffect(() => {
     try {
       const saved = localStorage.getItem('project_legal_notes');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from localStorage on mount
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate from browser storage once
           setNotes(parsed);
           setActiveNoteId(parsed[0].id);
         }
@@ -175,8 +175,9 @@ export default function Home() {
       setUnresolvedUncertain(0);
       setResolvedUncertainKeys(new Set());
       setActiveView('review');
-    } catch (err: unknown) {
-      setErrorMessage(`Failed to intake document: ${(err instanceof Error ? err.message : String(err))}. Ensure backend is running on ${BACKEND_URL}.`);
+    } catch (caught: unknown) {
+      const err = caught instanceof Error ? caught : new Error(String(caught));
+      setErrorMessage(`The document couldn't be scanned: ${err.message}. Check the gateway server is running at ${BACKEND_URL}, then try again.`);
     } finally {
       setIsLoading(false);
     }
@@ -216,8 +217,7 @@ export default function Home() {
     const newEntities: DetectedEntity[] = [];
     const nextPlaceholder = generateTypedPlaceholder(entityType, entities);
     const matchedCustom = customCategories.find((c) => c.typeKey === entityType);
-    const resolvedGdprCategory =
-      gdprCategoryOverride || matchedCustom?.gdprCategory || inferGDPRCategory(entityType);
+    const resolvedGdprCategory = gdprCategoryOverride || matchedCustom?.gdprCategory || inferGDPRCategory(entityType);
 
     const blocksToSearch = targetBlockId
       ? docIR.blocks.filter((b) => b.id === targetBlockId)
@@ -268,13 +268,13 @@ export default function Home() {
     tier: 'demo' | 'standard' | 'private',
     prompt: string,
     backendName?: string,
-    practiceAreaOverride?: PracticeArea
+    practiceAreaOverrideForRequest?: PracticeArea
   ): Promise<{ summary: string; inbound_warnings: string[]; display_location?: string }> => {
     if (!docIR) throw new Error('No document loaded.');
     if (!gatePassed) throw new Error(gateReason || 'Complete the review before using AI.');
     setCurrentProvider(backendName || tier);
     setIsLoading(true);
-    const activeArea = practiceAreaOverride ?? practiceArea;
+    const activeArea = practiceAreaOverrideForRequest ?? practiceArea;
 
     try {
       const compiledProtectedText = compileProtectedDocument(
@@ -356,23 +356,60 @@ export default function Home() {
     } catch {
       // Ignore
     }
-    setToastMessage(`Document "${docIR.source.filename}" and its protection settings have been saved!`);
+    setToastMessage(`Protected copy of "${docIR.source.filename}" downloaded.`);
     setTimeout(() => setToastMessage(null), 4000);
   };
 
   // Quick In-Line Note Creation (without navigating away)
   const handleQuickAddNote = (title: string, content: string) => {
     handleAddNote({ title, content, category: 'General' });
-    setToastMessage(`Note "${title}" added to matter workspace!`);
+    setToastMessage(`Note "${title}" saved to case notes.`);
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  // Privacy state shown on the custody rail, sidebar and drawer. Derived from the same gate as gatePassed.
+  const gateState: GateState = gateBlocked ? 'blocked' : gatePassed ? 'clear' : 'review';
+
+  // Below the lg breakpoint the sidebar is an overlay with its own open state (closed by default).
+  const isSmallScreen = () => window.matchMedia('(max-width: 1023px)').matches;
+  const toggleSidebar = () => (isSmallScreen() ? setIsMobileNavOpen((o) => !o) : setIsSidebarOpen((o) => !o));
+  const navigate = (v: typeof activeView) => {
+    selectView(v);
+    setIsMobileNavOpen(false);
+  };
+
+  const showIntake = activeView === 'intake' || (!docIR && activeView !== 'notes');
+  const VIEW_COPY: Record<string, { title: string; description: string }> = {
+    review: {
+      title: 'Review detections',
+      description: 'Check what the scan found. Everything highlighted is masked before the document can leave the firm.',
+    },
+    redacted_only: {
+      title: 'Check the protected copy',
+      description: 'Read the masked version end to end. This is the only text an AI provider will see.',
+    },
+    ai: {
+      title: 'Ask AI',
+      description: 'Questions and answers use placeholders. Names are restored in this browser and nowhere else.',
+    },
+    database: {
+      title: 'Detected items',
+      description: 'Every item found or added, the placeholder it becomes, and whether it is masked.',
+    },
+  };
+
   return (
-    <div className="flex h-screen bg-white text-[#37352f] overflow-hidden font-sans">
-      {/* 1. Left Collapsible Sidebar */}
+    <div className="flex h-dvh overflow-hidden bg-vellum text-ink">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-md focus:bg-brand focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
+      >
+        Skip to main content
+      </a>
+
       <Sidebar
         activeView={activeView}
-        onSelectView={selectView}
+        onSelectView={navigate}
         hasDocument={!!docIR}
         aiLocked={!gatePassed}
         documentName={docIR?.source.filename}
@@ -380,28 +417,28 @@ export default function Home() {
         activeNoteId={activeNoteId}
         onSelectNote={(noteId) => {
           setActiveNoteId(noteId);
-          setActiveView('notes');
+          navigate('notes');
         }}
         onNewNote={() => {
-          handleAddNote({ title: 'Untitled Page', content: '', category: 'General' });
-          setActiveView('notes');
+          handleAddNote({ title: 'Untitled note', content: '', category: 'General' });
+          navigate('notes');
         }}
         onNewIntake={handleReset}
         isOpen={isSidebarOpen}
-        onToggleOpen={() => setIsSidebarOpen(!isSidebarOpen)}
+        isMobileOpen={isMobileNavOpen}
+        onToggleOpen={toggleSidebar}
         entitiesCount={entities.length}
         activeEntitiesCount={entities.filter((e) => e.is_active).length}
         provider={currentProvider}
+        gateState={gateState}
       />
 
-      {/* 2. Main Workspace Canvas Area */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
-        {/* Top Breadcrumb & Actions Bar */}
+      <div className="flex h-dvh min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar
           isSidebarOpen={isSidebarOpen}
-          onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+          onToggleSidebar={toggleSidebar}
           documentName={docIR?.source.filename}
-          activeView={activeView}
+          activeView={showIntake ? 'intake' : activeView}
           onOpenAICopilot={() => setIsCopilotOpen(!isCopilotOpen)}
           isCopilotOpen={isCopilotOpen}
           onOpenExportModal={() => setIsExportModalOpen(true)}
@@ -410,63 +447,70 @@ export default function Home() {
           hasDocument={!!docIR}
         />
 
-        {/* Scrollable Document Canvas */}
-        <main className="flex-1 overflow-y-auto px-4 sm:px-8 lg:px-12 py-6 bg-white">
-          <div className="max-w-6xl mx-auto w-full space-y-4">
+        {docIR && (
+          <CustodyRail
+            activeView={showIntake ? 'intake' : activeView}
+            onSelectView={navigate}
+            gateState={gateState}
+            gateReason={gateReason}
+            maskedCount={entities.filter((e) => e.is_active).length}
+          />
+        )}
+
+        <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
+          <div className="mx-auto w-full max-w-[1400px] space-y-5 px-4 py-6 sm:px-6 lg:py-8">
             {toastMessage && (
-              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl p-3 flex items-center justify-between shadow-2xs animate-in fade-in duration-150">
-                <span className="font-medium">✓ {toastMessage}</span>
-                <button
-                  onClick={() => setToastMessage(null)}
-                  className="text-emerald-700 font-bold hover:underline cursor-pointer ml-4"
-                >
+              <div role="status" className="flex items-center justify-between gap-4 rounded-md border border-seal-line bg-seal-tint px-4 py-2.5 text-sm text-seal-strong">
+                <span>{toastMessage}</span>
+                <button type="button" onClick={() => setToastMessage(null)} className="font-medium underline underline-offset-2 cursor-pointer">
                   Dismiss
                 </button>
               </div>
             )}
 
             {errorMessage && (
-              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl p-3 flex items-center justify-between shadow-2xs">
+              <div role="alert" className="flex items-start justify-between gap-4 rounded-md border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger">
                 <span>{errorMessage}</span>
-                <button
-                  onClick={() => setErrorMessage(null)}
-                  className="text-rose-600 font-bold hover:underline cursor-pointer ml-4"
-                >
+                <button type="button" onClick={() => setErrorMessage(null)} className="shrink-0 font-medium underline underline-offset-2 cursor-pointer">
                   Dismiss
                 </button>
               </div>
             )}
 
-            {/* Document Intake View */}
-            {(!docIR || activeView === 'intake') && (
-              <IntakeScreen
-                onFileUpload={handleFileUpload}
-                onSyntheticLoad={handleSyntheticLoad}
-                isLoading={isLoading}
-              />
+            {showIntake && (
+              <IntakeScreen onFileUpload={handleFileUpload} onSyntheticLoad={handleSyntheticLoad} isLoading={isLoading} />
             )}
 
-            {/* If Document Loaded: Render Document Properties Header */}
-            {docIR && activeView !== 'intake' && (
+            {activeView === 'notes' && (
+              <>
+                <div className="max-w-[70ch]">
+                  <h1 className="font-serif text-2xl font-semibold text-ink sm:text-[1.75rem]">Case notes</h1>
+                  <p className="mt-1 text-[15px] text-muted">Kept in this browser only. Nothing here is sent to the server.</p>
+                </div>
+                <NotesPanel
+                  notes={notes}
+                  onAddNote={handleAddNote}
+                  onUpdateNote={handleUpdateNote}
+                  onDeleteNote={handleDeleteNote}
+                  activeNoteId={activeNoteId}
+                  onSelectNote={setActiveNoteId}
+                />
+              </>
+            )}
+
+            {docIR && !showIntake && activeView !== 'notes' && (
               <>
                 <DocumentHeader
                   docIR={docIR}
                   entities={entities}
                   activeView={activeView}
-                  onSelectView={selectView}
-                  aiLocked={!gatePassed}
-                  notesCount={notes.length}
+                  title={VIEW_COPY[activeView]?.title ?? docIR.source.filename}
+                  description={VIEW_COPY[activeView]?.description ?? ''}
                 />
 
-                {docIR.report.status === 'BLOCKED' && (
-                  <GateBanner
-                    report={docIR.report}
-                    acknowledged={gateAcknowledged}
-                    onAcknowledge={() => setGateAcknowledged(true)}
-                  />
-                )}
+                {/* A blocked document says so first; intake notices to confirm sit below the workspace. */}
+                {docIR.report.status === 'BLOCKED' && <GateBanner report={docIR.report} />}
 
-                {/* View 1: Review & Redact Studio */}
                 {activeView === 'review' && (
                   <SideBySideReview
                     blocks={docIR.blocks}
@@ -482,15 +526,12 @@ export default function Home() {
                     onProceedToAI={() => selectView('ai')}
                     onUnresolvedUncertainChange={setUnresolvedUncertain}
                     resolvedUncertainKeys={resolvedUncertainKeys}
-                    onResolveUncertainKey={(key) =>
-                      setResolvedUncertainKeys((prev) => new Set([...prev, key]))
-                    }
+                    onResolveUncertainKey={(key) => setResolvedUncertainKeys((prev) => new Set([...prev, key]))}
                     onSaveDocument={handleSaveDocument}
                     onAddQuickNote={handleQuickAddNote}
                   />
                 )}
 
-                {/* View 2: Redacted Document Inspection */}
                 {activeView === 'redacted_only' && (
                   <RedactedOnlyView
                     blocks={docIR.blocks}
@@ -505,7 +546,6 @@ export default function Home() {
                   />
                 )}
 
-                {/* View 3: Full-Page AI Legal Studio */}
                 {activeView === 'ai' && (
                   <AILegalStudio
                     blocks={docIR.blocks}
@@ -513,7 +553,7 @@ export default function Home() {
                     includeHidden={includeHidden}
                     practiceArea={practiceArea}
                     detectedPracticeArea={detectedPracticeArea}
-                    onPracticeAreaChange={setPracticeArea}
+                    onPracticeAreaChange={handlePracticeAreaChange}
                     onExecutePrompt={handleExecutePrompt}
                     onAddToNotes={(title, content, category) => {
                       handleAddNote({ title, content, category });
@@ -523,7 +563,6 @@ export default function Home() {
                   />
                 )}
 
-                {/* View 4: Entity Database Table */}
                 {activeView === 'database' && (
                   <EntityDatabaseTable
                     entities={entities}
@@ -534,22 +573,8 @@ export default function Home() {
                   />
                 )}
 
-                {/* View 5: Notion Case Notes */}
-                {activeView === 'notes' && (
-                  <NotesPanel
-                    notes={notes}
-                    onAddNote={handleAddNote}
-                    onUpdateNote={handleUpdateNote}
-                    onDeleteNote={handleDeleteNote}
-                  />
-                )}
-
                 {docIR.report.status !== 'BLOCKED' && (
-                  <GateBanner
-                    report={docIR.report}
-                    acknowledged={gateAcknowledged}
-                    onAcknowledge={() => setGateAcknowledged(true)}
-                  />
+                  <GateBanner report={docIR.report} acknowledged={gateAcknowledged} onAcknowledge={() => setGateAcknowledged(true)} />
                 )}
               </>
             )}
@@ -557,13 +582,12 @@ export default function Home() {
         </main>
       </div>
 
-      {/* 3. Notion AI Copilot Slide-Over Drawer (Right Side) */}
       <AICopilotDrawer
         isOpen={isCopilotOpen}
         onClose={() => setIsCopilotOpen(false)}
         practiceArea={practiceArea}
         detectedPracticeArea={detectedPracticeArea}
-        onPracticeAreaChange={setPracticeArea}
+        onPracticeAreaChange={handlePracticeAreaChange}
         onExecutePrompt={handleExecutePrompt}
         onAddToNotes={(title, content, category) => {
           handleAddNote({ title, content, category });
@@ -571,9 +595,11 @@ export default function Home() {
           setActiveView('notes');
         }}
         isLoading={isLoading}
+        entities={entities}
+        aiLocked={!gatePassed}
+        lockedReason={gateReason}
       />
 
-      {/* 4. Export & Download Hub Modal */}
       <ExportModal
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}

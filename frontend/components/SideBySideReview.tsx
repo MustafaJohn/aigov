@@ -1,44 +1,27 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
-import {
-  ShieldAlert,
-  ArrowRight,
-  Eye,
-  EyeOff,
-  Check,
-  Download,
-  Plus,
-  Trash2,
-  Sparkles,
-  Search,
-  Filter,
-  FileText,
-  User,
-  Building2,
-  CreditCard,
-  Shield
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, Check, Eye, Filter, NotebookPen, Plus, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Block, CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
-import {
-  generateProtectedBlockText,
-  compileProtectedDocument,
-  downloadTextFile,
-  GDPR_CATEGORY_META,
-  getEntityGDPRCategory,
-} from '../lib/restore';
+import { compileProtectedDocument, downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
+import { Badge, Button, cx, Dialog, Field, GDPR_FILTER_OPTIONS, GdprBadge, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
+
+/** Tallest the selection popover gets (all types, a new-category form and the note field). */
+const POPOVER_MAX_HEIGHT = 380;
+
+const GDPR_CREATE_OPTIONS: Array<{ value: GDPRCategory; label: string }> = [
+  { value: 'ORDINARY_PERSONAL', label: 'Personal data (Art 4)' },
+  { value: 'SPECIAL_CATEGORY', label: 'Special category (Art 9)' },
+  { value: 'CRIMINAL_OFFENCE', label: 'Criminal offence (Art 10)' },
+  { value: 'CORPORATE_BUSINESS', label: 'Corporate / business' },
+  { value: 'CUSTOM', label: 'Custom' },
+];
 
 interface SideBySideReviewProps {
   blocks: Block[];
   entities: DetectedEntity[];
   onToggleEntity: (entityId: string) => void;
-  onAddManualEntity: (
-    text: string,
-    blockId?: string,
-    entityType?: string,
-    annotation?: string,
-    gdprCategory?: GDPRCategory
-  ) => void;
+  onAddManualEntity: (text: string, blockId?: string, entityType?: string, annotation?: string, gdprCategory?: GDPRCategory) => void;
   onRemoveEntity: (entityId: string) => void;
   customCategories?: CustomAnnotationCategory[];
   onAddCustomCategory?: (name: string, gdprCategory: GDPRCategory) => CustomAnnotationCategory | null;
@@ -74,13 +57,13 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
 }) => {
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('ALL');
   const [selectedGdprFilter, setSelectedGdprFilter] = useState<'ALL' | GDPRCategory>('ALL');
-  const [customTerm, setCustomTerm] = useState<string>('');
   const [showNewCatCreator, setShowNewCatCreator] = useState<boolean>(false);
   const [newCatName, setNewCatName] = useState<string>('');
   const [newCatGdpr, setNewCatGdpr] = useState<GDPRCategory>('ORDINARY_PERSONAL');
+  const [customTerm, setCustomTerm] = useState<string>('');
   const [selectedText, setSelectedText] = useState<string>('');
   const [selectionContext, setSelectionContext] = useState<{ blockId?: string; start?: number; end?: number } | null>(null);
-  const [selectionPos, setSelectionPos] = useState<{ top: number; left: number } | null>(null);
+  const [selectionPos, setSelectionPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [selectionAnnotation, setSelectionAnnotation] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showQuickNoteModal, setShowQuickNoteModal] = useState<boolean>(false);
@@ -120,8 +103,16 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       const popoverWidth = 340;
       const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - popoverWidth - 12));
-      const topPos = rect.bottom + 8 + 140 > window.innerHeight ? Math.max(12, rect.top - 140) : rect.bottom + 8;
-      setSelectionPos({ top: topPos, left: clampedLeft });
+      // Below the selection if the whole popover fits, otherwise above it (anchored by its bottom
+      // edge), otherwise pinned inside the window; it scrolls internally when taller than the room.
+      const maxHeight = Math.min(POPOVER_MAX_HEIGHT, window.innerHeight - 24);
+      if (window.innerHeight - rect.bottom - 8 >= maxHeight) {
+        setSelectionPos({ top: rect.bottom + 8, left: clampedLeft });
+      } else if (rect.top - 8 >= maxHeight) {
+        setSelectionPos({ bottom: window.innerHeight - rect.top + 8, left: clampedLeft });
+      } else {
+        setSelectionPos({ top: Math.max(12, window.innerHeight - maxHeight - 12), left: clampedLeft });
+      }
     } else {
       setSelectedText('');
       setSelectionContext(null);
@@ -142,16 +133,16 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
     window.getSelection()?.removeAllRanges();
   };
 
-  const handleCreateCustomCategory = (applyToSelection: boolean = false) => {
+  // A lawyer-defined category ("Privilege", "Witness") with its own GDPR tier. When created from
+  // the selection popover it is applied to the selected text straight away.
+  const handleCreateCustomCategory = (applyToSelection: boolean) => {
     if (!newCatName.trim() || !onAddCustomCategory) return;
     const created = onAddCustomCategory(newCatName.trim(), newCatGdpr);
     setNewCatName('');
     setShowNewCatCreator(false);
     if (created) {
       setCustomTermType(created.typeKey);
-      if (applyToSelection && selectedText) {
-        handleManualHighlightClick(created.typeKey, created.gdprCategory);
-      }
+      if (applyToSelection && selectedText) handleManualHighlightClick(created.typeKey, created.gdprCategory);
     }
   };
 
@@ -160,6 +151,66 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
     if (!customTerm.trim()) return;
     onAddManualEntity(customTerm.trim(), undefined, customTermType);
     setCustomTerm('');
+  };
+
+  /** "New category" link that opens a small form; used in the side panel and the selection popover. */
+  const renderCategoryCreator = (applyToSelection: boolean, idPrefix: string) => {
+    if (!onAddCustomCategory) return null;
+    if (!showNewCatCreator) {
+      return (
+        <button
+          type="button"
+          onClick={() => setShowNewCatCreator(true)}
+          className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline"
+        >
+          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          New custom category
+        </button>
+      );
+    }
+    return (
+      <div className="space-y-2 rounded-md border border-manual-line bg-manual-tint/40 p-2.5">
+        <div className="flex flex-wrap gap-1.5">
+          <label htmlFor={`${idPrefix}-cat-name`} className="sr-only">
+            Category name
+          </label>
+          <input
+            id={`${idPrefix}-cat-name`}
+            type="text"
+            value={newCatName}
+            onChange={(e) => setNewCatName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleCreateCustomCategory(applyToSelection);
+              }
+            }}
+            placeholder="Name, e.g. Privilege"
+            className={cx(inputClass, 'h-8 min-w-0 flex-1 text-[13px]')}
+          />
+          <select
+            aria-label="GDPR tier for this category"
+            value={newCatGdpr}
+            onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
+            className={cx(inputClass, 'h-8 w-auto text-[13px]')}
+          >
+            {GDPR_CREATE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex justify-end gap-1.5">
+          <Button size="sm" variant="ghost" onClick={() => setShowNewCatCreator(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" disabled={!newCatName.trim()} onClick={() => handleCreateCustomCategory(applyToSelection)}>
+            {applyToSelection ? 'Create and apply' : 'Create'}
+          </Button>
+        </div>
+      </div>
+    );
   };
 
   const handleDownloadRedacted = () => {
@@ -230,9 +281,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
       CORPORATE_BUSINESS: 0,
       CUSTOM: 0,
     };
-    for (const grp of entityGroups) {
-      counts[grp.gdprCategory] = (counts[grp.gdprCategory] || 0) + 1;
-    }
+    for (const grp of entityGroups) counts[grp.gdprCategory] += 1;
     return counts;
   }, [entityGroups]);
 
@@ -283,255 +332,407 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
     return true;
   });
 
-  // Render original text with clickable highlight marks
-  const renderOriginalText = (block: Block) => {
-    const blockEntities = entities
-      .filter((e) => e.block_id === block.id)
-      .sort((a, b) => a.start - b.start);
+  const clearSelection = () => {
+    setSelectedText('');
+    setSelectionContext(null);
+    setSelectionPos(null);
+    setSelectionAnnotation('');
+    window.getSelection()?.removeAllRanges();
+  };
 
-    if (blockEntities.length === 0) {
-      return <span>{block.text}</span>;
-    }
+  React.useEffect(() => {
+    if (!selectedText) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') clearSelection();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [selectedText]);
+
+  // Original text with each detection shown in place. Masked items carry the token they become.
+  const renderOriginalText = (block: Block) => {
+    const blockEntities = entities.filter((e) => e.block_id === block.id).sort((a, b) => a.start - b.start);
+    if (blockEntities.length === 0) return <span>{block.text}</span>;
 
     const elements: React.ReactNode[] = [];
     let lastIdx = 0;
 
     blockEntities.forEach((ent, i) => {
-      // Text before entity
       if (ent.start > lastIdx) {
-        elements.push(
-          <span key={`txt_${i}`}>{block.text.substring(lastIdx, ent.start)}</span>
-        );
+        elements.push(<span key={`txt_${i}`}>{block.text.substring(lastIdx, ent.start)}</span>);
       }
-
-      // Entity highlight mark
       elements.push(
-        <mark
+        <button
           key={`ent_${ent.id}`}
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             onToggleEntity(ent.id);
           }}
-          title={`Click to ${ent.is_active ? 'unhighlight' : 'highlight'} (${ent.type} -> ${ent.placeholder})`}
-          className={`px-1.5 py-0.5 rounded text-xs font-mono font-medium cursor-pointer transition-all select-none ${
+          onMouseUp={(e) => e.stopPropagation()}
+          aria-pressed={ent.is_active}
+          aria-label={`${ent.text}, ${typeLabel(ent.type)}. ${
+            ent.is_active ? `Masked as ${ent.placeholder}. Press to leave unmasked.` : 'Not masked. Press to mask.'
+          }`}
+          title={ent.is_active ? `Masked as ${ent.placeholder}. Click to leave unmasked.` : 'Not masked: will be sent as written. Click to mask.'}
+          className={cx(
+            'inline rounded-[3px] px-0.5 text-left font-[inherit] leading-[inherit] transition-colors cursor-pointer select-none',
             ent.is_active
               ? ent.is_manual
-                ? 'bg-purple-200 text-purple-950 border border-purple-300 hover:bg-purple-300'
-                : 'bg-amber-200 text-amber-950 border border-amber-300 hover:bg-amber-300'
-              : 'bg-slate-200 text-slate-400 line-through hover:bg-slate-300'
-          }`}
+                ? 'bg-manual-tint text-ink shadow-[inset_0_-2px_0_var(--color-manual-line)] hover:bg-[#e2d9f7]'
+                : 'bg-exposed-tint text-ink shadow-[inset_0_-2px_0_var(--color-exposed-line)] hover:bg-[#fbe4b6]'
+              : 'text-ink underline decoration-caution decoration-dashed decoration-2 underline-offset-4 hover:bg-caution-tint'
+          )}
         >
           {ent.text}
-          <span className="ml-1 text-[9px] font-bold opacity-75">
-            ({ent.placeholder})
-          </span>
-        </mark>
+          {ent.is_active && (
+            <span className="ml-1 align-[1px] rounded-sm bg-seal px-1 font-mono text-[10.5px] font-medium tracking-tight text-white">
+              {ent.placeholder}
+            </span>
+          )}
+        </button>
       );
       lastIdx = ent.end;
     });
 
-    if (lastIdx < block.text.length) {
-      elements.push(
-        <span key="txt_end">{block.text.substring(lastIdx)}</span>
-      );
-    }
-
+    if (lastIdx < block.text.length) elements.push(<span key="txt_end">{block.text.substring(lastIdx)}</span>);
     return elements;
   };
 
+  const proceed = onProceedToRedacted ? onProceedToRedacted : onProceedToAI;
+  const blocked = unresolvedUncertainCount > 0;
+
   return (
     <div className="space-y-4">
-      {/* Action Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 shadow-2xs flex flex-col md:flex-row items-center justify-between gap-4">
-        {/* Left: Stats & Status */}
-        <div className="flex items-center space-x-3 flex-wrap gap-2">
-          <div className="flex items-center space-x-2 text-xs">
-            <span className="font-semibold text-slate-800">{activeEntitiesCount}</span>
-            <span className="text-slate-500">of {entities.length} items redacted</span>
-            <span className="text-slate-300">|</span>
-            <span className="text-indigo-600 font-mono text-[11px] font-semibold bg-indigo-50 px-2 py-0.5 rounded">
-              Typed Placeholders: [TYPE N]
-            </span>
-          </div>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex items-center space-x-2">
-          {onAddQuickNote && (
-            <button
-              type="button"
-              onClick={() => setShowQuickNoteModal(true)}
-              className="flex items-center space-x-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 px-3 py-2 rounded-lg transition-colors shadow-2xs cursor-pointer"
-              title="Add a legal observation or note to this document"
-            >
-              <Plus className="w-3.5 h-3.5 text-slate-500" />
-              <span>Add Note</span>
-            </button>
+      {/* Action bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted" aria-live="polite">
+          <strong className="font-semibold text-ink tabular-nums">{activeEntitiesCount}</strong> of{' '}
+          <span className="tabular-nums">{entities.length}</span> detected items will be masked
+          {blocked && (
+            <>
+              {' '}
+              ·{' '}
+              <strong className="font-semibold text-caution">
+                {unresolvedUncertainCount} uncertain item{unresolvedUncertainCount === 1 ? '' : 's'} to decide
+              </strong>
+            </>
           )}
-
-          <button
-            type="button"
-            onClick={onSaveDocument || handleDownloadRedacted}
-            className="flex items-center space-x-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3.5 py-2 rounded-lg transition-colors shadow-2xs cursor-pointer"
-            title="Save and download the protected document"
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {onAddQuickNote && (
+            <Button size="sm" variant="ghost" icon={<NotebookPen className="h-4 w-4" />} onClick={() => setShowQuickNoteModal(true)}>
+              Add note
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" icon={<Save className="h-4 w-4" />} onClick={onSaveDocument || handleDownloadRedacted}>
+            Save protected copy
+          </Button>
+          <Button
+            variant="primary"
+            onClick={proceed}
+            disabled={blocked}
+            aria-describedby={blocked ? 'review-blocked-reason' : undefined}
           >
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Save Document</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onProceedToRedacted ? onProceedToRedacted : onProceedToAI}
-            disabled={unresolvedUncertainCount > 0}
-            className={`flex items-center space-x-1.5 text-xs font-semibold px-4 py-2 rounded-lg shadow-sm transition-colors cursor-pointer ${
-              unresolvedUncertainCount > 0
-                ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
-                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-            }`}
-            title={unresolvedUncertainCount > 0 ? `Please confirm or dismiss ${unresolvedUncertainCount} uncertain item(s) before proceeding` : 'Proceed to Redacted Document'}
-          >
-            {unresolvedUncertainCount > 0 ? (
-              <span className="flex items-center space-x-1">
-                <span>Gate: Resolve {unresolvedUncertainCount} Uncertain Items</span>
-              </span>
-            ) : (
-              <span>Proceed to Redacted Document</span>
-            )}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+            Check protected copy
+            <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </Button>
+          {blocked && (
+            <span id="review-blocked-reason" className="sr-only">
+              Confirm or dismiss {unresolvedUncertainCount} uncertain items first.
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Quick Note Creation Modal */}
-      {showQuickNoteModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-2xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Add Note to Matter
-              </h4>
-              <button
-                onClick={() => setShowQuickNoteModal(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Note Title
-                </label>
-                <input
-                  type="text"
-                  value={quickNoteTitle}
-                  onChange={(e) => setQuickNoteTitle(e.target.value)}
-                  placeholder="e.g. Identity & Redaction Observations"
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                  Observations / Content
-                </label>
-                <textarea
-                  value={quickNoteText}
-                  onChange={(e) => setQuickNoteText(e.target.value)}
-                  placeholder="Add your legal notes, client instructions, or compliance reminders..."
-                  className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 min-h-[100px]"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setShowQuickNoteModal(false)}
-                className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!quickNoteText.trim()}
-                onClick={() => {
-                  if (onAddQuickNote && quickNoteText.trim()) {
-                    onAddQuickNote(quickNoteTitle.trim() || 'Matter Note', quickNoteText.trim());
-                    setQuickNoteTitle('');
-                    setQuickNoteText('');
-                    setShowQuickNoteModal(false);
-                    setNoteSavedToast(true);
-                    setTimeout(() => setNoteSavedToast(false), 3000);
-                  }
-                }}
-                className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg cursor-pointer"
-              >
-                Save Note
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Note Saved Toast */}
       {noteSavedToast && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl p-3 flex items-center justify-between shadow-2xs">
-          <span>✓ Note saved to matter workspace!</span>
-        </div>
+        <p role="status" className="rounded-md border border-seal-line bg-seal-tint px-3 py-2 text-sm text-seal-strong">
+          Note saved to case notes.
+        </p>
       )}
 
-      {/* Floating Popover at Text Selection (No scrolling up required) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Document canvas */}
+        <section
+          aria-labelledby="canvas-heading"
+          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-8 lg:h-[calc(100dvh-250px)] lg:min-h-[560px]"
+        >
+          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-2.5">
+            <h2 id="canvas-heading" className="text-[15px] font-semibold text-ink">
+              Original document
+              <span className="ml-2 text-xs font-normal text-muted">stays inside the firm</span>
+            </h2>
+            <ul aria-label="Highlight key" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-exposed-tint shadow-[inset_0_-2px_0_var(--color-exposed-line)]" />
+                Detected, masked
+              </li>
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-manual-tint shadow-[inset_0_-2px_0_var(--color-manual-line)]" />
+                Added by you
+              </li>
+              <li className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="h-0 w-3 border-b-2 border-dashed border-caution" />
+                Not masked
+              </li>
+            </ul>
+          </header>
+
+          <div className="flex items-center gap-2 border-b border-line bg-vellum px-4 py-2 text-xs text-muted">
+            <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            <span>Select any text to mask it. Click a highlight to mask or unmask it.</span>
+            {hiddenBlocksCount > 0 && (
+              <label
+                className="ml-auto flex shrink-0 items-center gap-1.5 font-medium text-ink cursor-pointer"
+                title="Hidden text and metadata are shown here and included, masked, in what is sent to AI"
+              >
+                <input type="checkbox" checked={includeHidden} onChange={onToggleIncludeHidden} className="h-4 w-4 accent-brand" />
+                Include {hiddenBlocksCount} hidden section{hiddenBlocksCount === 1 ? '' : 's'}
+              </label>
+            )}
+          </div>
+
+          <div onMouseUp={handleMouseUp} className="flex-1 overflow-y-auto bg-vellum px-3 py-4 sm:px-6 sm:py-6 select-text">
+            <article className="mx-auto max-w-[68ch] rounded-md border border-line bg-surface px-5 py-6 shadow-raise sm:px-10 sm:py-10">
+              {displayBlocks.map((block) => (
+                <div
+                  key={block.id}
+                  data-block-id={block.id}
+                  className="mb-4 whitespace-pre-wrap font-serif text-[16.5px] leading-[1.75] text-ink last:mb-0"
+                >
+                  {block.visibility !== 'visible' && (
+                    <span className="mb-1 block">
+                      <Badge tone="caution">
+                        Hidden {block.type.toLowerCase()} ({block.visibility})
+                      </Badge>
+                    </span>
+                  )}
+                  {renderOriginalText(block)}
+                </div>
+              ))}
+            </article>
+          </div>
+        </section>
+
+        {/* Inspector */}
+        <section
+          aria-labelledby="inspector-heading"
+          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-4 lg:h-[calc(100dvh-250px)] lg:min-h-[560px]"
+        >
+          <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+            <h2 id="inspector-heading" className="text-[15px] font-semibold text-ink">
+              Detected items
+            </h2>
+            <Badge tone="seal">{activeEntitiesCount} masked</Badge>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {/* Uncertain items gate */}
+            {blocked && (
+              <section aria-labelledby="uncertain-heading" className="m-3 rounded-md border border-caution-line bg-caution-tint p-3">
+                <h3 id="uncertain-heading" className="flex items-center gap-1.5 text-sm font-semibold text-caution">
+                  <ShieldAlert aria-hidden="true" className="h-4 w-4" />
+                  Decide on {unresolvedUncertainCount} uncertain item{unresolvedUncertainCount === 1 ? '' : 's'}
+                </h3>
+                <p className="mt-1 text-[13px] text-ink">
+                  The detector isn&rsquo;t sure these are personal data. AI stays locked until you choose.
+                </p>
+                <ul className="mt-2.5 space-y-1.5">
+                  {uncertainGroups.map((grp) => (
+                    <li key={`unc_${grp.key}`} className="flex items-center justify-between gap-2 rounded-md border border-caution-line bg-surface px-2.5 py-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-ink">{grp.text}</p>
+                        <p className="text-xs text-muted">{typeLabel(grp.type)}</p>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <Button size="sm" variant="seal" onClick={() => handleConfirmUncertain(grp.key, grp.ids)} aria-label={`Mask ${grp.text}`}>
+                          Mask
+                        </Button>
+                        <Button size="sm" variant="secondary" onClick={() => handleDismissUncertain(grp.key, grp.ids)} aria-label={`Leave ${grp.text} unmasked`}>
+                          Leave
+                        </Button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {/* Add a term */}
+            <form onSubmit={handleAddCustomTermSubmit} className="space-y-2 border-b border-line px-4 py-3">
+              <label htmlFor="custom-term" className="block text-[13px] font-medium text-ink">
+                Mask something the scan missed
+              </label>
+              <input
+                id="custom-term"
+                type="text"
+                value={customTerm}
+                onChange={(e) => setCustomTerm(e.target.value)}
+                placeholder="Word or phrase"
+                className={cx(inputClass, 'h-9 w-full')}
+              />
+              <div className="flex gap-1.5">
+                <select
+                  aria-label="Type"
+                  value={customTermType}
+                  onChange={(e) => setCustomTermType(e.target.value)}
+                  className={cx(inputClass, 'h-9 min-w-0 flex-1')}
+                >
+                  {MANUAL_TYPES.map((t) => (
+                    <option key={t.type} value={t.type}>
+                      {t.label}
+                    </option>
+                  ))}
+                  {customCategories.map((cat) => (
+                    <option key={cat.id} value={cat.typeKey}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+                <IconButton label="Add" type="submit" disabled={!customTerm.trim()} className="h-9 w-9 bg-brand text-white hover:bg-brand-hover hover:text-white disabled:bg-line disabled:text-muted">
+                  <Plus className="h-4 w-4" />
+                </IconButton>
+              </div>
+              {!selectedText && renderCategoryCreator(false, 'panel')}
+            </form>
+
+            {/* Filter */}
+            <div className="flex flex-wrap gap-1.5 px-4 pt-3">
+              <select
+                aria-label="Show GDPR tier"
+                value={selectedGdprFilter}
+                onChange={(e) => setSelectedGdprFilter(e.target.value as 'ALL' | GDPRCategory)}
+                className={cx(inputClass, 'h-8 w-full text-[13px]')}
+              >
+                {GDPR_FILTER_OPTIONS.filter((o) => o.value === 'ALL' || gdprCounts[o.value] > 0).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.value === 'ALL' ? `${o.label} (${entityGroups.length})` : `${o.label} (${gdprCounts[o.value]})`}
+                  </option>
+                ))}
+              </select>
+              <div className="relative min-w-[9rem] flex-1">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
+                <input
+                  type="search"
+                  aria-label="Filter detected items"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Filter"
+                  className={cx(inputClass, 'w-full h-8 pl-8 text-[13px]')}
+                />
+              </div>
+              <div className="relative">
+                <Filter aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
+                <select
+                  aria-label="Show type"
+                  value={selectedTypeFilter}
+                  onChange={(e) => setSelectedTypeFilter(e.target.value)}
+                  className={cx(inputClass, 'h-8 w-auto pl-8 text-[13px]')}
+                >
+                  <option value="ALL">All types ({entityGroups.length})</option>
+                  {entityTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {typeLabel(t)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Grouped items */}
+            <ul className="space-y-1 p-3" aria-label="Detected items">
+              {filteredGroups.length === 0 ? (
+                <li className="px-2 py-8 text-center text-sm text-muted">Nothing matches this filter.</li>
+              ) : (
+                filteredGroups.map((grp) => (
+                  <li
+                    key={grp.key}
+                    className={cx(
+                      'flex items-center gap-2.5 rounded-md border px-2.5 py-2',
+                      grp.isActive ? 'border-line bg-surface' : 'border-caution-line bg-caution-tint/60'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={grp.isActive}
+                      aria-label={`Mask ${grp.text}`}
+                      onClick={() => handleToggleGroup(grp)}
+                      className={cx(
+                        'relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer',
+                        grp.isActive ? 'bg-seal' : 'bg-line-strong'
+                      )}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cx(
+                          'absolute top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white shadow-raise transition-transform',
+                          grp.isActive ? 'translate-x-[18px]' : 'translate-x-0.5'
+                        )}
+                      >
+                        {grp.isActive && <Check className="h-2.5 w-2.5 text-seal" strokeWidth={3} />}
+                      </span>
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-1.5">
+                        <span className={cx('truncate text-sm font-medium', grp.isActive ? 'text-ink' : 'text-caution')}>{grp.text}</span>
+                        {grp.count > 1 && <span className="shrink-0 text-xs tabular-nums text-muted">×{grp.count}</span>}
+                      </p>
+                      <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                        <span>{typeLabel(grp.type)}</span>
+                        {grp.isManual && <Badge tone="manual">Added by you</Badge>}
+                        {grp.isActive ? <Token>{grp.placeholder}</Token> : <span className="font-medium text-caution">sent as written</span>}
+                        <GdprBadge entity={{ type: grp.type, gdpr_category: grp.gdprCategory }} />
+                      </p>
+                      {grp.annotation && (
+                        <p className="mt-0.5 truncate text-xs italic text-manual" title={grp.annotation}>
+                          Note: {grp.annotation}
+                        </p>
+                      )}
+                    </div>
+                    <IconButton
+                      label={`Remove ${grp.text} from the list`}
+                      onClick={() => grp.ids.forEach((id) => onRemoveEntity(id))}
+                      className="h-7 w-7 hover:bg-danger-tint hover:text-danger"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </IconButton>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      {/* Selection popover: mask the selected text without scrolling away */}
       {selectedText && selectionPos && (
         <div
-          style={{ top: `${selectionPos.top}px`, left: `${selectionPos.left}px` }}
-          className="fixed z-50 w-[340px] bg-white border border-indigo-200 rounded-xl p-3 shadow-xl space-y-2.5"
+          role="dialog"
+          aria-label="Mask selected text"
+          style={{
+            top: selectionPos.top !== undefined ? `${selectionPos.top}px` : undefined,
+            bottom: selectionPos.bottom !== undefined ? `${selectionPos.bottom}px` : undefined,
+            left: `${selectionPos.left}px`,
+            maxHeight: `min(${POPOVER_MAX_HEIGHT}px, calc(100vh - 24px))`,
+          }}
+          className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] space-y-2.5 overflow-y-auto overscroll-contain rounded-lg border border-line bg-surface p-3 shadow-float"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-slate-700 truncate">
-              Redact: <span className="font-mono text-indigo-700">&quot;{selectedText}&quot;</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedText('');
-                setSelectionContext(null);
-                setSelectionPos(null);
-                setSelectionAnnotation('');
-                window.getSelection()?.removeAllRanges();
-              }}
-              className="text-slate-400 hover:text-slate-700 text-xs font-bold px-1 cursor-pointer"
-              title="Cancel selection"
-            >
-              ✕
-            </button>
+          <div className="flex items-start justify-between gap-2">
+            <p className="min-w-0 text-[13px] text-muted">
+              Mask <span className="font-medium text-ink">&ldquo;{selectedText.length > 60 ? `${selectedText.slice(0, 60)}…` : selectedText}&rdquo;</span> as:
+            </p>
+            <IconButton label="Cancel" onClick={clearSelection} className="-m-1 h-7 w-7">
+              <X className="h-4 w-4" />
+            </IconButton>
           </div>
-
-          <input
-            type="text"
-            value={selectionAnnotation}
-            onChange={(e) => setSelectionAnnotation(e.target.value)}
-            placeholder="Optional note (e.g. Line manager remark, Health)..."
-            className="w-full text-[11px] px-2.5 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 bg-slate-50"
-          />
-
           <div className="flex flex-wrap gap-1.5">
-            {[
-              { type: 'PERSON', label: 'Person' },
-              { type: 'ORGANISATION', label: 'Org' },
-              { type: 'HEALTH_DATA', label: 'Health (Art 9)' },
-              { type: 'CRIMINAL_DATA', label: 'Criminal (Art 10)' },
-              { type: 'OPINION_ALLEGATION', label: 'Opinion' },
-              { type: 'INDIRECT_IDENTIFIER', label: 'Indirect PI' },
-              { type: 'COMPANY_VALUATION', label: 'Valuation' },
-              { type: 'CUSTOM', label: 'Custom' },
-            ].map((opt) => (
+            {MANUAL_TYPES.map((opt) => (
               <button
                 key={opt.type}
                 type="button"
                 onClick={() => handleManualHighlightClick(opt.type)}
-                className="text-[11px] font-semibold px-2 py-1 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-600 hover:text-white border border-indigo-200 transition-colors cursor-pointer"
+                className="rounded-md border border-line-strong bg-surface px-2 py-1 text-[13px] font-medium text-ink hover:border-brand hover:bg-brand-tint hover:text-brand cursor-pointer"
               >
                 {opt.label}
               </button>
@@ -541,403 +742,78 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => handleManualHighlightClick(cat.typeKey, cat.gdprCategory)}
-                className="text-[11px] font-semibold px-2 py-1 rounded-md bg-purple-50 text-purple-800 hover:bg-purple-600 hover:text-white border border-purple-200 transition-colors cursor-pointer"
-                title={`Custom category (${GDPR_CATEGORY_META[cat.gdprCategory].shortLabel})`}
+                title={`Custom category, ${GDPR_CATEGORY_META[cat.gdprCategory].label}`}
+                className="rounded-md border border-manual-line bg-manual-tint px-2 py-1 text-[13px] font-medium text-manual hover:border-manual cursor-pointer"
               >
                 {cat.name}
               </button>
             ))}
           </div>
-
-          {onAddCustomCategory && (
-            <div className="pt-1.5 border-t border-slate-100">
-              {!showNewCatCreator ? (
-                <button
-                  type="button"
-                  onClick={() => setShowNewCatCreator(true)}
-                  className="text-[10px] font-semibold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Create custom annotation category</span>
-                </button>
-              ) : (
-                <div className="space-y-1.5 bg-slate-50 p-2 rounded-lg border border-slate-200">
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={newCatName}
-                      onChange={(e) => setNewCatName(e.target.value)}
-                      placeholder="Category name (e.g. Privilege)"
-                      className="flex-1 text-[11px] px-2 py-1 rounded border border-slate-300 bg-white focus:outline-none"
-                    />
-                    <select
-                      value={newCatGdpr}
-                      onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
-                      className="text-[10px] px-1.5 py-1 rounded border border-slate-300 bg-white"
-                    >
-                      <option value="ORDINARY_PERSONAL">Personal (Art 4)</option>
-                      <option value="SPECIAL_CATEGORY">Special (Art 9)</option>
-                      <option value="CRIMINAL_OFFENCE">Criminal (Art 10)</option>
-                      <option value="CORPORATE_BUSINESS">Corporate Info</option>
-                      <option value="CUSTOM">Custom</option>
-                    </select>
-                  </div>
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowNewCatCreator(false)}
-                      className="text-[10px] text-slate-500 hover:text-slate-800 px-1.5 py-0.5 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!newCatName.trim()}
-                      onClick={() => handleCreateCustomCategory(true)}
-                      className="text-[10px] font-semibold bg-purple-600 text-white px-2 py-1 rounded hover:bg-purple-700 disabled:opacity-40 cursor-pointer"
-                    >
-                      Create &amp; Tag
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {renderCategoryCreator(true, 'popover')}
+          <input
+            type="text"
+            aria-label="Optional note about this item"
+            value={selectionAnnotation}
+            onChange={(e) => setSelectionAnnotation(e.target.value)}
+            placeholder="Optional note, e.g. line manager remark"
+            className={cx(inputClass, 'w-full h-8 text-[13px]')}
+          />
         </div>
       )}
 
-      {/* Main Review Grid: Stage 1 (Document Canvas + Redaction Inspector) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Side: Authentic Legal Document Canvas (lg:col-span-8) */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-2xs flex flex-col h-[740px]">
-          <div className="px-5 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <div className="flex items-center space-x-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                Legal Document Canvas
-              </h4>
-            </div>
-            <span className="text-[11px] text-slate-500 hidden sm:inline">
-              Select text to redact • Click highlights to toggle
-            </span>
-          </div>
-
-          <div
-            onMouseUp={handleMouseUp}
-            className="p-4 sm:p-6 bg-slate-50/70 overflow-y-auto flex-1 select-text flex justify-center"
-          >
-            <div className="w-full max-w-3xl bg-white shadow-xs border border-slate-200/90 rounded-lg p-6 sm:p-10 min-h-full">
-              {displayBlocks.map((block) => (
-                <div
-                  key={block.id}
-                  data-block-id={block.id}
-                  className="mb-4 last:mb-0 text-[14.5px] leading-[1.8] text-slate-800 tracking-[-0.01em] transition-colors rounded px-1 -mx-1 hover:bg-slate-50/70"
-                >
-                  {block.visibility !== 'visible' && (
-                    <div className="mb-1">
-                      <span className="text-[10px] uppercase font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                        [{block.type} • {block.visibility}]
-                      </span>
-                    </div>
-                  )}
-                  {renderOriginalText(block)}
-                </div>
-              ))}
-            </div>
-          </div>
+      {/* Quick note */}
+      <Dialog
+        open={showQuickNoteModal}
+        onClose={() => setShowQuickNoteModal(false)}
+        title="Add a case note"
+        description="Notes are kept in this browser only."
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setShowQuickNoteModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!quickNoteText.trim()}
+              onClick={() => {
+                if (onAddQuickNote && quickNoteText.trim()) {
+                  onAddQuickNote(quickNoteTitle.trim() || 'Matter note', quickNoteText.trim());
+                  setQuickNoteTitle('');
+                  setQuickNoteText('');
+                  setShowQuickNoteModal(false);
+                  setNoteSavedToast(true);
+                  setTimeout(() => setNoteSavedToast(false), 3000);
+                }
+              }}
+            >
+              Save note
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="Title" htmlFor="qn-title">
+            <input
+              id="qn-title"
+              type="text"
+              value={quickNoteTitle}
+              onChange={(e) => setQuickNoteTitle(e.target.value)}
+              placeholder="e.g. Identity observations"
+              className={cx(inputClass, 'w-full h-10')}
+            />
+          </Field>
+          <Field label="Note" htmlFor="qn-body">
+            <textarea
+              id="qn-body"
+              value={quickNoteText}
+              onChange={(e) => setQuickNoteText(e.target.value)}
+              placeholder="Observations, client instructions or compliance reminders"
+              className={cx(inputClass, 'w-full min-h-[120px] py-2 leading-relaxed')}
+            />
+          </Field>
         </div>
-
-        {/* Right Side: Redaction Inspector & Manual Term Controller (lg:col-span-4) */}
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-2xs flex flex-col h-[740px]">
-          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-              <ShieldAlert className="w-3.5 h-3.5 text-indigo-600" />
-              Redaction Inspector ({entities.length})
-            </h4>
-            <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-              {activeEntitiesCount} Active
-            </span>
-          </div>
-
-          {/* Quick Add Custom Word/Phrase to Redact */}
-          <div className="p-2.5 border-b border-slate-100 bg-slate-50/50 space-y-2">
-            <form onSubmit={handleAddCustomTermSubmit} className="flex items-center space-x-1.5">
-              <input
-                type="text"
-                value={customTerm}
-                onChange={(e) => setCustomTerm(e.target.value)}
-                placeholder="Type word/phrase to redact..."
-                className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 bg-white"
-              />
-              <select
-                value={customTermType}
-                onChange={(e) => setCustomTermType(e.target.value)}
-                className="text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 focus:outline-none cursor-pointer flex-shrink-0 max-w-[120px]"
-                title="Select entity or custom category"
-              >
-                <option value="PERSON">Person</option>
-                <option value="ORGANISATION">Org</option>
-                <option value="HEALTH_DATA">Health (Art 9)</option>
-                <option value="CRIMINAL_DATA">Criminal (Art 10)</option>
-                <option value="OPINION_ALLEGATION">Opinion</option>
-                <option value="INDIRECT_IDENTIFIER">Indirect PI</option>
-                <option value="COMPANY_REG_NUMBER">Company Reg</option>
-                <option value="COMPANY_VALUATION">Valuation</option>
-                <option value="ACCOUNT_NUMBER">Account</option>
-                <option value="CUSTOM">Custom</option>
-                {customCategories.map((cat) => (
-                  <option key={cat.id} value={cat.typeKey}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                disabled={!customTerm.trim()}
-                className="bg-indigo-600 text-white p-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-40 cursor-pointer flex-shrink-0"
-                title="Add Redaction Term"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </form>
-
-            {onAddCustomCategory && (
-              <div className="flex items-center justify-between gap-2">
-                {!showNewCatCreator ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowNewCatCreator(true)}
-                    className="text-[10px] font-semibold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>New Custom Category</span>
-                  </button>
-                ) : (
-                  <div className="w-full flex flex-wrap items-center gap-1 bg-white p-1.5 rounded-lg border border-slate-200">
-                    <input
-                      type="text"
-                      value={newCatName}
-                      onChange={(e) => setNewCatName(e.target.value)}
-                      placeholder="Category name..."
-                      className="flex-1 min-w-[100px] text-[11px] px-2 py-1 rounded border border-slate-300 focus:outline-none"
-                    />
-                    <select
-                      value={newCatGdpr}
-                      onChange={(e) => setNewCatGdpr(e.target.value as GDPRCategory)}
-                      className="text-[10px] px-1.5 py-1 rounded border border-slate-300 bg-white"
-                    >
-                      <option value="ORDINARY_PERSONAL">Personal</option>
-                      <option value="SPECIAL_CATEGORY">Art 9 Special</option>
-                      <option value="CRIMINAL_OFFENCE">Art 10 Criminal</option>
-                      <option value="CORPORATE_BUSINESS">Corporate</option>
-                      <option value="CUSTOM">Custom</option>
-                    </select>
-                    <button
-                      type="button"
-                      disabled={!newCatName.trim()}
-                      onClick={() => handleCreateCustomCategory(false)}
-                      className="text-[10px] font-semibold bg-purple-600 text-white px-2 py-1 rounded hover:bg-purple-700 disabled:opacity-40 cursor-pointer"
-                    >
-                      Save
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* GDPR Classification Tier Filter & Search */}
-          <div className="p-2 border-b border-slate-100 space-y-1.5">
-            <div className="flex flex-wrap gap-1">
-              <button
-                type="button"
-                onClick={() => setSelectedGdprFilter('ALL')}
-                className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border cursor-pointer ${
-                  selectedGdprFilter === 'ALL'
-                    ? 'bg-slate-800 text-white border-slate-800'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                All Tiers ({entityGroups.length})
-              </button>
-              {(['ORDINARY_PERSONAL', 'SPECIAL_CATEGORY', 'CRIMINAL_OFFENCE', 'CORPORATE_BUSINESS', 'CUSTOM'] as GDPRCategory[])
-                .filter((cat) => gdprCounts[cat] > 0)
-                .map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedGdprFilter(cat)}
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border cursor-pointer ${
-                      selectedGdprFilter === cat
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : `${GDPR_CATEGORY_META[cat].badgeClass} hover:opacity-85`
-                    }`}
-                  >
-                    {GDPR_CATEGORY_META[cat].shortLabel} ({gdprCounts[cat]})
-                  </button>
-                ))}
-            </div>
-            <div className="relative">
-              <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-2.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter entities..."
-                className="w-full text-[11px] pl-7 pr-2.5 py-1.5 rounded-md border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-            </div>
-
-            <div className="flex flex-wrap gap-1">
-              <button
-                onClick={() => setSelectedTypeFilter('ALL')}
-                className={`text-[10px] px-2 py-0.5 rounded font-medium cursor-pointer ${
-                  selectedTypeFilter === 'ALL'
-                    ? 'bg-slate-800 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                All ({entities.length})
-              </button>
-              {entityTypes.map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setSelectedTypeFilter(t)}
-                  className={`text-[10px] px-2 py-0.5 rounded font-medium cursor-pointer ${
-                    selectedTypeFilter === t
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Deliverable 5: Uncertain Items Resolution Gate */}
-          {unresolvedUncertainCount > 0 && (
-            <div className="m-2 p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                <span className="flex items-center space-x-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                  <span>Uncertain Items Gate ({unresolvedUncertainCount} pending)</span>
-                </span>
-              </div>
-              <p className="text-[11px] text-amber-800 leading-normal">
-                Confirm or dismiss each uncertain detection below before proceeding to AI dispatch.
-              </p>
-              <div className="space-y-1.5 pt-1">
-                {uncertainGroups.map((grp) => (
-                  <div key={`unc_${grp.key}`} className="flex items-center justify-between gap-2 p-2 rounded bg-white border border-amber-200 text-xs">
-                    <div className="overflow-hidden">
-                      <div className="font-semibold text-slate-900 truncate">{grp.text}</div>
-                      <div className="text-[10px] text-slate-500">{grp.type} (Tier: Uncertain)</div>
-                    </div>
-                    <div className="flex items-center space-x-1 flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmUncertain(grp.key, grp.ids)}
-                        className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer shadow-2xs"
-                        title="Confirm redaction for all instances"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDismissUncertain(grp.key, grp.ids)}
-                        className="px-2 py-1 rounded text-[10px] font-semibold bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-300 cursor-pointer"
-                        title="Dismiss and keep clear"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Deduplicated Entity Cards List (Deliverable 5) */}
-          <div className="p-2 overflow-y-auto space-y-1.5 flex-1 text-xs">
-            {filteredGroups.length === 0 ? (
-              <div className="text-center py-8 text-slate-400 text-xs">
-                No matching redacted items found.
-              </div>
-            ) : (
-              filteredGroups.map((grp) => (
-                <div
-                  key={grp.key}
-                  className={`p-2.5 rounded-lg border transition-all flex items-center justify-between gap-2 ${
-                    grp.isActive
-                      ? grp.isManual
-                        ? 'bg-purple-50/80 border-purple-200 text-slate-900'
-                        : 'bg-amber-50/70 border-amber-200 text-slate-900'
-                      : 'bg-slate-50 border-slate-200 text-slate-400 opacity-60'
-                  }`}
-                >
-                  <div
-                    onClick={() => handleToggleGroup(grp)}
-                    className="space-y-0.5 overflow-hidden flex-1 cursor-pointer"
-                  >
-                    <div className="flex items-center space-x-1.5">
-                      <span className="font-medium truncate text-xs">{grp.text}</span>
-                      {grp.count > 1 && (
-                        <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">
-                          {grp.count}×
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-mono">
-                      <span className="text-slate-500 font-semibold">{grp.type.replace(/^CUSTOM:/, '')}</span>
-                      <span className="text-slate-300">→</span>
-                      <span className="text-indigo-600 font-bold bg-indigo-50/60 px-1 rounded">
-                        {grp.placeholder}
-                      </span>
-                      <span
-                        className={`font-sans text-[9px] font-semibold px-1.5 py-0.2 rounded border ${
-                          GDPR_CATEGORY_META[grp.gdprCategory].badgeClass
-                        }`}
-                      >
-                        {GDPR_CATEGORY_META[grp.gdprCategory].shortLabel}
-                      </span>
-                    </div>
-                    {grp.annotation && (
-                      <div className="text-[10px] text-purple-800 italic truncate">
-                        Note: {grp.annotation}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center space-x-1 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleGroup(grp)}
-                      className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] transition-colors cursor-pointer ${
-                        grp.isActive
-                          ? 'bg-emerald-500 text-white'
-                          : 'bg-slate-200 text-slate-500 hover:bg-slate-300'
-                      }`}
-                      title={grp.isActive ? 'Click to unhighlight all mentions' : 'Click to highlight all mentions'}
-                    >
-                      {grp.isActive ? <Check className="w-3 h-3" /> : '×'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => grp.ids.forEach((id) => onRemoveEntity(id))}
-                      className="w-5 h-5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer"
-                      title="Permanently remove all instances of this highlight"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      </div>
+      </Dialog>
     </div>
   );
 };

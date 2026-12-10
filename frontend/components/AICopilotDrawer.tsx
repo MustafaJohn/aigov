@@ -1,23 +1,16 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import {
-  Sparkles,
-  X,
-  Send,
-  Loader2,
-  Copy,
-  Check,
-  Download,
-  PlusCircle,
-  RotateCcw,
-  Bot
-} from 'lucide-react';
-import { AIChatMessage, AIOptionInfo, LegalNote, AIOptionsResponse, AITier, PracticeArea, PromptCategory, SelfPromptAction } from '../lib/types';
+import { Check, Copy, Download, Loader2, Lock, MessageSquareText, NotebookPen, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { AIChatMessage, AIOptionInfo, AIOptionsResponse, AITier, DetectedEntity, LegalNote, PracticeArea, PromptCategory, SelfPromptAction } from '../lib/types';
 import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
-import { downloadTextFile } from '../lib/restore';
+import { downloadTextFile, restoreProtectedText } from '../lib/restore';
+import { Badge, cx, IconButton, inputClass } from './ui';
 
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+
+/** Message ids are created in event handlers, never during render. */
+const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;
 
 interface AICopilotDrawerProps {
   isOpen: boolean;
@@ -28,6 +21,11 @@ interface AICopilotDrawerProps {
   onExecutePrompt: (tier: AITier, prompt: string, backendName?: string, practiceArea?: PracticeArea) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
   onAddToNotes: (title: string, content: string, category?: LegalNote['category']) => void;
   isLoading: boolean;
+  /** Used only to restore placeholders in this browser; never sent anywhere. */
+  entities?: DetectedEntity[];
+  /** True while the fail-safe gate is closed; the drawer then explains why instead of offering to send. */
+  aiLocked?: boolean;
+  lockedReason?: string | null;
 }
 
 export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
@@ -39,6 +37,9 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   onExecutePrompt,
   onAddToNotes,
   isLoading,
+  entities = [],
+  aiLocked = false,
+  lockedReason = null,
 }) => {
   const [messages, setMessages] = useState<AIChatMessage[]>([]);
   const [customInput, setCustomInput] = useState<string>('');
@@ -87,7 +88,16 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
   const selectedOption = aiOptions.find((o) => o.backend_name === selectedBackend) || aiOptions[0];
   const tier = selectedOption.tier;
 
-  if (!isOpen) return null;
+  // Escape closes the drawer.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
 
   const handlePreviewPreset = (item: SelfPromptAction) => {
     setCustomInput(item.prompt);
@@ -97,7 +107,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
 
   const handleCustomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customInput.trim() || isLoading || !selectedOption?.enabled) return;
+    if (!customInput.trim() || isLoading || aiLocked || !selectedOption?.enabled) return;
 
     const promptText = customInput.trim();
     const promptTitle = selectedPresetTitle;
@@ -105,7 +115,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setSelectedPresetTitle(undefined);
 
     const userMsg: AIChatMessage = {
-      id: `msg_${Date.now()}_u`,
+      id: newMessageId('u'),
       sender: 'user',
       text: promptText,
       promptTitle,
@@ -117,20 +127,21 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
       const res = await onExecutePrompt(tier, promptText, selectedOption.backend_name, practiceArea);
       const answer = typeof res === 'string' ? res : res.summary;
       const aiMsg: AIChatMessage = {
-        id: `msg_${Date.now()}_a`,
+        id: newMessageId('a'),
         sender: 'assistant',
         text: answer,
         promptTitle,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, aiMsg]);
-    } catch (err: unknown) {
+    } catch (caught: unknown) {
+      const err = caught instanceof Error ? caught : new Error(String(caught));
       setMessages((prev) => [
         ...prev,
         {
-          id: `msg_${Date.now()}_err`,
+          id: newMessageId('err'),
           sender: 'assistant',
-          text: `Error: ${(err instanceof Error ? err.message : String(err))}`,
+          text: `Error: ${err.message}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
@@ -143,203 +154,201 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  if (!isOpen) return null;
+
+  const canSend = !isLoading && !aiLocked && Boolean(selectedOption?.enabled);
+  const allPresets = getLegalPromptPresets({ practiceArea });
+  const presets = selectedCategory === 'All' ? allPresets : allPresets.filter((sp) => sp.category === selectedCategory);
+
   return (
-    <aside className="w-80 sm:w-96 bg-white border-l border-[#e9e9e7] h-screen fixed right-0 top-0 shadow-xl flex flex-col z-50 select-none text-[#37352f]">
-      {/* Drawer Header */}
-      <div className="p-3.5 border-b border-[#e9e9e7] flex items-center justify-between bg-[#f7f7f5]">
-        <div className="flex items-center space-x-2">
-          <div className="w-6 h-6 rounded-md bg-purple-600 text-white flex items-center justify-center shadow-2xs">
-            <Sparkles className="w-3.5 h-3.5" />
-          </div>
-          <div>
-            <h3 className="text-xs font-bold text-[#37352f]">AI Legal Copilot</h3>
-            <p className="text-[10px] text-[#787774]">Safe Reasoning on Redacted Text</p>
-          </div>
+    <aside
+      id="ai-drawer"
+      aria-labelledby="ai-drawer-title"
+      className="sheet-in fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-line bg-surface shadow-float sm:w-[400px]"
+    >
+      <header className="flex h-14 items-center justify-between gap-2 border-b border-line px-4">
+        <div className="flex items-center gap-2">
+          <MessageSquareText aria-hidden="true" className="h-4 w-4 text-brand" />
+          <h2 id="ai-drawer-title" className="text-[15px] font-semibold text-ink">
+            Quick ask
+          </h2>
+          <Badge tone="seal">Masked text only</Badge>
         </div>
-
-        <div className="flex items-center space-x-1">
+        <div className="flex items-center gap-0.5">
           {messages.length > 0 && (
-            <button
-              onClick={() => setMessages([])}
-              className="p-1 rounded hover:bg-[#efefed] text-[#787774] cursor-pointer"
-              title="Clear conversation"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+            <IconButton label="Clear conversation" onClick={() => setMessages([])}>
+              <RotateCcw className="h-4 w-4" />
+            </IconButton>
           )}
-          <button
-            onClick={onClose}
-            className="p-1 rounded hover:bg-[#efefed] text-[#787774] hover:text-[#37352f] cursor-pointer"
-            title="Close Drawer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <IconButton label="Close quick ask" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </IconButton>
         </div>
-      </div>
+      </header>
 
-      {/* AI Provider / Tier Selector */}
-      <div className="px-3.5 py-2 border-b border-[#e9e9e7] bg-white flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#787774]">AI Mode</span>
-        <select
-          value={selectedOption.backend_name}
-          disabled={!allowSelection}
-          onChange={(e) => setSelectedBackend(e.target.value)}
-          className="text-[11px] font-medium text-[#37352f] bg-[#f7f7f5] border border-[#e9e9e7] rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-purple-500 max-w-[220px] disabled:opacity-60"
-        >
-          {aiOptions.map((opt) => (
-            <option key={opt.backend_name || opt.label} value={opt.backend_name} disabled={!opt.enabled}>
-              {opt.label}{!opt.enabled ? ' (Unavailable)' : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* 1-Click Self-Prompts (Categorized Presets) */}
-      <div className="p-3 border-b border-[#e9e9e7] bg-[#fdfdfc] space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#787774]">
-            Legal Task Presets
-          </span>
-          <select
-            value={practiceArea}
-            onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
-            aria-label="Practice area lens"
-            className="text-[10px] font-medium text-[#37352f] bg-white border border-[#e9e9e7] rounded px-1.5 py-0.5 focus:outline-none focus:ring-1 focus:ring-purple-500 max-w-[155px]"
-          >
-            {PRACTICE_AREAS.map((area) => (
-              <option key={area.id} value={area.id}>
-                {area.label}{area.id === detectedPracticeArea && area.id !== 'general' ? ' (Auto)' : ''}
-              </option>
-            ))}
-          </select>
+      {aiLocked ? (
+        <div className="m-4 rounded-md border border-caution-line bg-caution-tint p-3 text-sm text-ink">
+          <p className="flex items-center gap-1.5 font-semibold text-caution">
+            <Lock aria-hidden="true" className="h-4 w-4" />
+            AI is locked for this document
+          </p>
+          <p className="mt-1">{lockedReason || 'Finish the review before asking AI.'}</p>
         </div>
-        <div className="flex flex-wrap gap-1">
-          {(['All', ...PROMPT_CATEGORIES] as const).map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setSelectedCategory(cat)}
-              className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full border cursor-pointer transition-colors ${
-                selectedCategory === cat
-                  ? 'bg-purple-600 text-white border-purple-600'
-                  : 'bg-white text-[#787774] border-[#e9e9e7] hover:bg-[#f7f7f5]'
-              }`}
+      ) : (
+        <div className="space-y-3 border-b border-line px-4 py-3">
+          <div className="flex items-center gap-2">
+            <label htmlFor="drawer-provider" className="shrink-0 text-[13px] font-medium text-ink">
+              Provider
+            </label>
+            <select
+              id="drawer-provider"
+              value={selectedOption.backend_name}
+              disabled={!allowSelection}
+              onChange={(e) => setSelectedBackend(e.target.value)}
+              className={cx(inputClass, 'w-full h-8 text-[13px]')}
             >
-              {cat === 'Document Understanding'
-                ? 'Understanding'
-                : cat === 'Drafting Assistance'
-                ? 'Drafting'
-                : cat}
-            </button>
-          ))}
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {(() => {
-            const quickPrompts = getLegalPromptPresets({ practiceArea });
-            const filtered = selectedCategory === 'All'
-              ? quickPrompts
-              : quickPrompts.filter((sp) => sp.category === selectedCategory);
-            return filtered.map((sp) => {
-              const isPreviewed = customInput === sp.prompt;
-              const isContextual = sp.source === 'contextual';
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => handlePreviewPreset(sp)}
-                  disabled={isLoading || !selectedOption?.enabled}
-                  className={`text-left p-2 rounded-lg border text-[11px] font-medium text-[#37352f] transition-all cursor-pointer truncate disabled:opacity-50 ${
-                    isPreviewed
-                      ? 'border-purple-600 bg-purple-50 ring-1 ring-purple-600'
-                      : isContextual
-                      ? 'border-amber-200 bg-amber-50/40 hover:border-amber-300 hover:bg-amber-50'
-                      : 'border-[#e9e9e7] hover:border-purple-300 hover:bg-purple-50/40'
-                  }`}
-                  title="Click to preview and edit prompt before sending"
-                >
-                  <div className="truncate font-semibold">{sp.title}</div>
-                  <div className="text-[9px] text-[#787774] truncate">
-                    {isContextual ? `Suggested · ${sp.badge}` : sp.badge}
-                  </div>
-                </button>
-              );
-            });
-          })()}
-        </div>
-      </div>
-
-      {/* Chat Messages Stream */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-xs">
-        {messages.length === 0 ? (
-          <div className="py-12 text-center text-[#787774] text-xs space-y-2">
-            <Bot className="w-8 h-8 mx-auto text-[#b4b2ac]" />
-            <p className="font-medium">AI Copilot is ready.</p>
-            <p className="text-[11px] text-[#787774] max-w-xs mx-auto">
-              Click any self-prompt above or ask a question. The AI reasons on the safe redacted text.
-            </p>
+              {aiOptions.map((opt) => (
+                <option key={opt.backend_name || opt.label} value={opt.backend_name} disabled={!opt.enabled}>
+                  {opt.label}
+                  {!opt.enabled ? ' (not set up)' : ''}
+                </option>
+              ))}
+            </select>
           </div>
-        ) : (
-          messages.map((m) => (
-            <div
-              key={m.id}
-              className={`p-3 rounded-xl border text-xs ${
-                m.sender === 'user'
-                  ? 'bg-[#f7f7f5] border-[#e9e9e7]'
-                  : 'bg-white border-[#e9e9e7] shadow-2xs'
-              }`}
+          <div className="flex items-center gap-2">
+            <label htmlFor="drawer-practice-area" className="shrink-0 text-[13px] font-medium text-ink">
+              Practice area
+            </label>
+            <select
+              id="drawer-practice-area"
+              value={practiceArea}
+              onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
+              className={cx(inputClass, 'w-full h-8 text-[13px]')}
             >
-              <div className="flex items-center justify-between text-[10px] font-bold text-[#787774] mb-1.5 border-b border-[#e9e9e7]/60 pb-1">
-                <span>{m.promptTitle || (m.sender === 'user' ? 'Prompt' : 'AI Analysis')}</span>
-                {m.sender === 'assistant' && (
-                  <div className="flex items-center space-x-1 font-normal">
-                    <button
-                      onClick={() => handleCopy(m.text, m.id)}
-                      className="p-1 hover:bg-[#efefed] rounded cursor-pointer"
-                      title="Copy"
-                    >
-                      {copiedId === m.id ? (
-                        <Check className="w-3 h-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => downloadTextFile(m.text, `${m.promptTitle || 'analysis'}.md`)}
-                      className="p-1 hover:bg-[#efefed] rounded cursor-pointer"
-                      title="Download Markdown"
-                    >
-                      <Download className="w-3 h-3" />
-                    </button>
-                    <button
-                      onClick={() => onAddToNotes(m.promptTitle || 'AI Insight', m.text, 'AI Insight')}
-                      className="flex items-center gap-0.5 px-1.5 py-0.5 bg-purple-50 text-purple-800 rounded font-semibold cursor-pointer"
-                      title="Save to Notes"
-                    >
-                      <PlusCircle className="w-2.5 h-2.5" />
-                      <span>Note</span>
-                    </button>
-                  </div>
+              {PRACTICE_AREAS.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {area.label}
+                  {area.id === detectedPracticeArea && area.id !== 'general' ? ' (detected)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div role="radiogroup" aria-label="Task type" className="flex flex-wrap gap-1">
+            {(['All', ...PROMPT_CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                role="radio"
+                aria-checked={selectedCategory === cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={cx(
+                  'rounded-full border px-2 py-0.5 text-xs font-medium transition-colors',
+                  selectedCategory === cat ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-muted hover:bg-vellum hover:text-ink'
                 )}
+              >
+                {cat === 'Document Understanding' ? 'Understanding' : cat === 'Drafting Assistance' ? 'Drafting' : cat}
+              </button>
+            ))}
+          </div>
+          <ul className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto" aria-label="Task presets">
+            {presets.map((sp) => {
+              const isPreviewed = customInput === sp.prompt;
+              return (
+                <li key={sp.id}>
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewPreset(sp)}
+                    disabled={!canSend}
+                    aria-pressed={isPreviewed}
+                    title={sp.description}
+                    className={cx(
+                      'h-full w-full rounded-md border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      isPreviewed ? 'border-brand bg-brand-tint ring-1 ring-brand' : 'border-line hover:border-line-strong hover:bg-vellum'
+                    )}
+                  >
+                    <span className="flex items-center gap-1 truncate text-[13px] font-medium text-ink">
+                      <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-brand" />
+                      <span className="truncate">{sp.title}</span>
+                    </span>
+                    <span className="block truncate text-[11px] text-muted">
+                      {sp.source === 'contextual' ? `Suggested · ${sp.badge}` : sp.badge}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
+        {messages.length === 0 ? (
+          <p className="py-10 text-center text-sm text-muted">
+            Answers arrive with placeholders and are shown here with names restored in your browser.
+          </p>
+        ) : (
+          messages.map((m) => {
+            const isError = m.sender === 'assistant' && m.text.startsWith('Error:');
+            const shown = m.sender === 'assistant' && !isError ? restoreProtectedText(m.text, entities).restoredText : m.text;
+            return (
+              <div
+                key={m.id}
+                className={cx(
+                  'rounded-md border p-3 text-sm',
+                  m.sender === 'user'
+                    ? 'ml-8 border-line bg-vellum'
+                    : isError
+                      ? 'border-danger-line bg-danger-tint text-danger'
+                      : 'border-line bg-surface shadow-raise'
+                )}
+              >
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-muted">
+                    {isError ? 'Not sent' : m.promptTitle || (m.sender === 'user' ? 'You asked' : 'Answer')}
+                  </p>
+                  {m.sender === 'assistant' && !isError && (
+                    <div className="-my-1 flex items-center">
+                      <IconButton label="Copy answer" className="h-7 w-7" onClick={() => handleCopy(m.text, m.id)}>
+                        {copiedId === m.id ? <Check className="h-3.5 w-3.5 text-seal" /> : <Copy className="h-3.5 w-3.5" />}
+                      </IconButton>
+                      <IconButton
+                        label="Download as Markdown"
+                        className="h-7 w-7"
+                        onClick={() => downloadTextFile(m.text, `${m.promptTitle || 'analysis'}.md`)}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </IconButton>
+                      <IconButton
+                        label="Save to case notes"
+                        className="h-7 w-7"
+                        onClick={() => onAddToNotes(m.promptTitle || 'AI insight', m.text, 'AI Insight')}
+                      >
+                        <NotebookPen className="h-3.5 w-3.5" />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap leading-relaxed text-ink">{shown}</p>
               </div>
-              <div className="whitespace-pre-wrap leading-relaxed text-[#37352f]">
-                {m.text}
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
 
         {isLoading && (
-          <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-xs flex items-center space-x-2">
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
-            <span>AI is reasoning on protected text...</span>
-          </div>
+          <p className="flex items-center gap-2 rounded-md border border-brand/30 bg-brand-tint px-3 py-2 text-sm text-brand">
+            <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />
+            Sending masked text through the outbound guard…
+          </p>
         )}
       </div>
 
-      {/* Drawer Input Bar */}
-      <form onSubmit={handleCustomSubmit} className="p-2.5 border-t border-[#e9e9e7] bg-white">
-        <div className="flex items-end space-x-1.5">
+      <form onSubmit={handleCustomSubmit} className="border-t border-line p-3">
+        <label htmlFor="drawer-question" className="sr-only">
+          Ask about this document
+        </label>
+        <div className="flex items-end gap-2">
           <textarea
+            id="drawer-question"
             ref={inputRef}
             rows={3}
             value={customInput}
@@ -348,23 +357,23 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
               if (selectedPresetTitle) setSelectedPresetTitle(undefined);
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                handleCustomSubmit(e);
+                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
               }
             }}
-            disabled={isLoading}
-            placeholder="Click a preset above to preview it here, or type a question..."
-            className="flex-1 text-xs px-3 py-2 rounded-lg border border-[#e9e9e7] focus:outline-none focus:ring-1 focus:ring-purple-500 bg-[#f7f7f5] resize-y min-h-[64px]"
+            disabled={!canSend}
+            placeholder={aiLocked ? 'AI is locked' : 'Pick a task to edit its prompt, or ask your own question'}
+            className={cx(inputClass, 'w-full resize-none py-2 text-[13px] leading-relaxed')}
           />
-          <button
+          <IconButton
+            label="Send"
             type="submit"
-            disabled={!customInput.trim() || isLoading || !selectedOption?.enabled}
-            className="p-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-40 cursor-pointer shrink-0"
-            title="Send prompt"
+            disabled={!customInput.trim() || !canSend}
+            className="h-10 w-10 bg-brand text-white hover:bg-brand-hover hover:text-white disabled:bg-line disabled:text-muted"
           >
-            <Send className="w-3.5 h-3.5" />
-          </button>
+            <Send className="h-4 w-4" />
+          </IconButton>
         </div>
       </form>
     </aside>
