@@ -396,7 +396,10 @@ export function typeLabel(type: string): string {
     CUSTOM: 'Custom',
   };
   if (special[type]) return special[type];
-  if (/^CUSTOM:/i.test(type)) return type.replace(/^CUSTOM:/i, '').trim() || 'Custom';
+  if (/^CUSTOM:/i.test(type)) {
+    const name = type.replace(/^CUSTOM:/i, '').replace(/_/g, ' ').trim().toLowerCase();
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : 'Custom';
+  }
   const words = type.toLowerCase().replace(/_/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

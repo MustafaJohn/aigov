@@ -337,7 +337,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
               />
             </div>
 
-            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Task presets">
+            <ul className={cx('grid grid-cols-1 gap-2 sm:grid-cols-2', !showRedactedDoc && 'xl:grid-cols-3')} aria-label="Task presets">
               {visiblePresets.map((item) => {
                 const isPreviewed = customPrompt === item.prompt;
                 const isContextual = item.source === 'contextual';
@@ -359,10 +359,10 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                           : 'border-line bg-surface hover:border-line-strong hover:bg-vellum'
                       )}
                     >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-brand" />
-                          <span className="truncate text-sm font-medium text-ink">{item.title}</span>
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="flex min-w-0 items-start gap-1.5">
+                          <Sparkles aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                          <span className="line-clamp-2 text-sm font-medium leading-snug text-ink">{item.title}</span>
                         </span>
                         {isContextual && <Badge tone="brand">Suggested</Badge>}
                       </span>
@@ -446,10 +446,16 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                 >
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-semibold text-ink">
-                      {msg.sender === 'user' ? 'You asked' : msg.promptTitle || 'Answer'}
+                      {msg.sender === 'user'
+                        ? msg.promptTitle
+                          ? `You asked: ${msg.promptTitle}`
+                          : 'You asked'
+                        : msg.text.startsWith('Error:')
+                          ? 'Not sent'
+                          : msg.promptTitle || 'Answer'}
                       <span className="ml-2 text-xs font-normal text-muted">{msg.timestamp}</span>
                     </p>
-                    {msg.sender === 'assistant' && (
+                    {msg.sender === 'assistant' && !msg.text.startsWith('Error:') && (
                       <div className="flex items-center gap-0.5">
                         <IconButton label="Copy answer" onClick={() => handleCopy(msg.text, msg.id)}>
                           {copiedId === msg.id ? <Check className="h-4 w-4 text-seal" /> : <Copy className="h-4 w-4" />}

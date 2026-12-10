@@ -304,7 +304,7 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <p className="text-xs font-medium text-muted">
-                    {m.promptTitle || (m.sender === 'user' ? 'You asked' : 'Answer')}
+                    {isError ? 'Not sent' : m.promptTitle || (m.sender === 'user' ? 'You asked' : 'Answer')}
                   </p>
                   {m.sender === 'assistant' && !isError && (
                     <div className="-my-1 flex items-center">

@@ -96,7 +96,7 @@ export default function Home() {
   const gateReason = gateBlocked
     ? 'This document is blocked at intake and cannot be sent to an AI provider.'
     : gateNeedsAck
-      ? 'Review the intake notices and confirm them before AI dispatch.'
+      ? 'Read the intake notices below the document and confirm them before using AI.'
       : unresolvedUncertain > 0
         ? `Confirm or dismiss ${unresolvedUncertain} uncertain item(s) in the review screen first.`
         : null;

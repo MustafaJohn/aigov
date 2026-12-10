@@ -6,6 +6,9 @@ import { Block, CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '.
 import { compileProtectedDocument, downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
 import { Badge, Button, cx, Dialog, Field, GDPR_FILTER_OPTIONS, GdprBadge, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
 
+/** Tallest the selection popover gets (all types, a new-category form and the note field). */
+const POPOVER_MAX_HEIGHT = 380;
+
 const GDPR_CREATE_OPTIONS: Array<{ value: GDPRCategory; label: string }> = [
   { value: 'ORDINARY_PERSONAL', label: 'Personal data (Art 4)' },
   { value: 'SPECIAL_CATEGORY', label: 'Special category (Art 9)' },
@@ -60,7 +63,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   const [customTerm, setCustomTerm] = useState<string>('');
   const [selectedText, setSelectedText] = useState<string>('');
   const [selectionContext, setSelectionContext] = useState<{ blockId?: string; start?: number; end?: number } | null>(null);
-  const [selectionPos, setSelectionPos] = useState<{ top: number; left: number } | null>(null);
+  const [selectionPos, setSelectionPos] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [selectionAnnotation, setSelectionAnnotation] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showQuickNoteModal, setShowQuickNoteModal] = useState<boolean>(false);
@@ -100,8 +103,16 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       const popoverWidth = 340;
       const clampedLeft = Math.max(12, Math.min(rect.left, window.innerWidth - popoverWidth - 12));
-      const topPos = rect.bottom + 8 + 140 > window.innerHeight ? Math.max(12, rect.top - 140) : rect.bottom + 8;
-      setSelectionPos({ top: topPos, left: clampedLeft });
+      // Below the selection if the whole popover fits, otherwise above it (anchored by its bottom
+      // edge), otherwise pinned inside the window; it scrolls internally when taller than the room.
+      const maxHeight = Math.min(POPOVER_MAX_HEIGHT, window.innerHeight - 24);
+      if (window.innerHeight - rect.bottom - 8 >= maxHeight) {
+        setSelectionPos({ top: rect.bottom + 8, left: clampedLeft });
+      } else if (rect.top - 8 >= maxHeight) {
+        setSelectionPos({ bottom: window.innerHeight - rect.top + 8, left: clampedLeft });
+      } else {
+        setSelectionPos({ top: Math.max(12, window.innerHeight - maxHeight - 12), left: clampedLeft });
+      }
     } else {
       setSelectedText('');
       setSelectionContext(null);
@@ -552,20 +563,20 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
               <label htmlFor="custom-term" className="block text-[13px] font-medium text-ink">
                 Mask something the scan missed
               </label>
+              <input
+                id="custom-term"
+                type="text"
+                value={customTerm}
+                onChange={(e) => setCustomTerm(e.target.value)}
+                placeholder="Word or phrase"
+                className={cx(inputClass, 'h-9 w-full')}
+              />
               <div className="flex gap-1.5">
-                <input
-                  id="custom-term"
-                  type="text"
-                  value={customTerm}
-                  onChange={(e) => setCustomTerm(e.target.value)}
-                  placeholder="Word or phrase"
-                  className={cx(inputClass, 'h-9 min-w-0 flex-1')}
-                />
                 <select
                   aria-label="Type"
                   value={customTermType}
                   onChange={(e) => setCustomTermType(e.target.value)}
-                  className={cx(inputClass, 'h-9 w-32 shrink-0')}
+                  className={cx(inputClass, 'h-9 min-w-0 flex-1')}
                 >
                   {MANUAL_TYPES.map((t) => (
                     <option key={t.type} value={t.type}>
@@ -599,7 +610,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                   </option>
                 ))}
               </select>
-              <div className="relative min-w-0 flex-1">
+              <div className="relative min-w-[9rem] flex-1">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
                 <input
                   type="search"
@@ -699,8 +710,13 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         <div
           role="dialog"
           aria-label="Mask selected text"
-          style={{ top: `${selectionPos.top}px`, left: `${selectionPos.left}px` }}
-          className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] space-y-2.5 rounded-lg border border-line bg-surface p-3 shadow-float"
+          style={{
+            top: selectionPos.top !== undefined ? `${selectionPos.top}px` : undefined,
+            bottom: selectionPos.bottom !== undefined ? `${selectionPos.bottom}px` : undefined,
+            left: `${selectionPos.left}px`,
+            maxHeight: `min(${POPOVER_MAX_HEIGHT}px, calc(100vh - 24px))`,
+          }}
+          className="fixed z-50 w-[340px] max-w-[calc(100vw-24px)] space-y-2.5 overflow-y-auto overscroll-contain rounded-lg border border-line bg-surface p-3 shadow-float"
         >
           <div className="flex items-start justify-between gap-2">
             <p className="min-w-0 text-[13px] text-muted">
