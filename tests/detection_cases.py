@@ -115,8 +115,8 @@ CASES = [
             "Company number 09876543. ISBN 9780140449136. Batch 20261014. Paid £2,070.00 on 14/10/2026. "
             "Sort code 20-32-06, account 43918265. Claim No. KB-2026-000123. Between 2019 and 2020. "
             "Section 43B of the Employment Rights Act 1996. (OJ 1995 L 281, p. 31). Paragraphs 12-14 and 101-105."),
-         must_mask=["43918265", "20-32-06"],
-         must_not_mask=["09876543", "9780140449136", "20261014", "14/10/2026", "2019", "1996", "281", "101-105"]),
+         must_mask=["43918265", "20-32-06", "09876543"],
+         must_not_mask=["9780140449136", "20261014", "14/10/2026", "2019", "1996", "281", "101-105"]),
 
     # ---------------- Behaviour fixed in PR5, must not regress ----------------
     dict(name="pr5_reclassified_person", text="Marcus Sterling (Executive) signed. Halden Logistics Ltd employs Marcus Sterling.",

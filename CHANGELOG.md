@@ -41,6 +41,32 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-10] - Hybrid Self-Prompts, Multi-Format Export (.docx/.pdf/.txt), UX Polish & Lawyer Detection/GDPR Expansion
+- **Decision:** Finalised Everyday Legal Task Presets with a hybrid practice-area precontext model, moved intake observation acknowledgement below the review workspace with clear action-required styling, added `.docx`/`.pdf`/`.txt` processed document export preserving redactions and annotations, and expanded UK GDPR detection, classification tiers, and custom annotation categories.
+- **Key Changes:**
+  - **Hybrid Self-Prompts & Practice-Area Precontext (`frontend/lib/prompts.ts`, `frontend/components/AILegalStudio.tsx`, `frontend/components/AICopilotDrawer.tsx`, `backend/app/llm/client.py`, `backend/app/models.py`):**
+    - Enabled 6 static MVP presets across 4 categories (*Document Understanding*, *Legal Analysis*, *Drafting Assistance*, *Compliance*), plus deterministic practice-area detection (`real_estate`, `arbitration`, `litigation`, `employment`, `commercial`) and contextual suggestions (`Suggested`) that precontext the backend system prompt.
+    - Updated preset selection to preview the full prompt in a multi-line `<textarea>` before sending.
+  - **Intake Acknowledgement UX (`frontend/components/GateBanner.tsx`, `frontend/app/page.tsx`, `frontend/components/RedactedOnlyView.tsx`):**
+    - Positioned `READY_WITH_WARNINGS` acknowledgement below the review/redacted workspace with high-visibility amber `Action Required · AI Locked` callout and inline lock reason.
+  - **Multi-Format Document Export (`backend/app/exporter.py`, `backend/app/main.py`, `backend/requirements.txt`, `frontend/lib/restore.ts`, `frontend/components/ExportModal.tsx`, `frontend/components/RedactedOnlyView.tsx`):**
+    - Added `POST /api/documents/export` supporting `.docx`, `.pdf` (ReportLab), and `.txt`, preserving `restorable` (`[TYPE N]`) or `permanent` (`████` / `[REDACTED]`) redactions alongside saved lawyer annotations and redaction counts.
+  - **Detection, GDPR Classification & Custom Categories (`backend/app/detector/patterns.py`, `backend/app/detector/names.py`, `backend/app/detector/engine.py`, `frontend/components/SideBySideReview.tsx`, `frontend/components/EntityDatabaseTable.tsx`):**
+    - Added `gdpr_category` (`ORDINARY_PERSONAL`, `SPECIAL_CATEGORY`, `CRIMINAL_OFFENCE`, `CORPORATE_BUSINESS`, `CUSTOM`) and `gdpr_summary` to distinguish personal data, Art 9 special category data, Art 10 criminal data, and corporate/company information.
+    - Expanded `OPINION_ALLEGATION` (subjective opinions & emotional state, classified as `SPECIAL_CATEGORY` when emotional/mental-health related), `HEALTH_DATA`, `SPECIAL_CATEGORY`, `INDIRECT_IDENTIFIER` (combined indirect identifiers & incident timelines), `PERSONAL_ATTRIBUTE` (prose height, weight, physical appearance), `PHYSICAL_ADDRESS` (standalone flat/apartment/unit numbers), `COMPANY_REG_NUMBER`, `COMPANY_VALUATION`, and `BUSINESS_INFO`.
+    - Fixed lowercase full-name expansion (`_expand_lowercase_names` and multi-word `name_occurrences`, e.g., `'Arther'` + `'arther bell'`).
+    - Added user-created custom annotation categories in `SideBySideReview.tsx` and GDPR tier filters/badges across `SideBySideReview.tsx` and `EntityDatabaseTable.tsx`.
+- **Verification:**
+  - `tests/test_lawyer_feedback_detection.py`: 8/8 passing.
+  - `tests/test_gdpr_personal_data.py`: 10/10 passing.
+  - `tests/test_reviewer_fixes.py`: 42/42 passing.
+  - `tests/test_detection_regressions.py`: 30/30 passing.
+  - `tests/eval.py`: 105/105 (100.0% recall, 99.1% precision, 0 misses, outbound fail-safe gate passed).
+  - `tests/test_document_export.py`: 3/3 passing (`.txt`, `.docx`, `.pdf`).
+  - `tsc -p frontend/tsconfig.json --noEmit`: 0 TypeScript errors.
+
+---
+
 ## [2026-12-08] - Private model tier made DeepSeek-ready, visible but switched off (Rishi)
 - **Decision:** Amaan's `cloud-deepseek` and `private-gpu-deepseek` backends are prepared for a DeepSeek model, but stay visible and **disabled** until `CLOUD_DEEPSEEK_ENABLED=true` is set. Nothing is deployed to any cloud yet; the choice between managed in-region (AWS Bedrock London / Azure UK South) and dedicated GPUs is recorded in `docs/private-llm-deployment.md` for the team to decide.
 - **Reason:** The tier, the options endpoint and the greyed-out card already existed, so the new work is making it safe to turn on later: a model that prints its reasoning must not leak that scratch work into the answer, DeepSeek's own China-hosted API must never be reachable as "private", and a configured endpoint must not be selectable until someone approves it.

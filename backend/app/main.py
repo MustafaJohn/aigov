@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 load_dotenv()
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Dict, List
@@ -19,7 +19,9 @@ from app.models import (
     SummarizeResponse,
     AIOptionsResponse,
     AuditRecord,
+    ExportDocumentRequest,
 )
+from app.exporter import export_processed_document
 from app.parser.intake import intake_file
 from app.detector.engine import DetectionEngine
 from app.guard.checker import GuardEngine
@@ -94,6 +96,19 @@ async def upload_document(
         # can contain file contents or library internals and must not reach the browser.
         logger.exception("Document intake failed for %s", file.filename)
         raise HTTPException(status_code=500, detail="The document could not be processed. Try another file or format.")
+
+@app.post("/api/documents/export")
+def export_document(request: ExportDocumentRequest):
+    try:
+        payload, media_type, out_filename = export_processed_document(request)
+        return Response(
+            content=payload,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{out_filename}"'},
+        )
+    except Exception:
+        logger.exception("Document export failed for %s (%s)", request.filename, request.format)
+        raise HTTPException(status_code=500, detail="Could not generate the exported document.")
 
 @app.post("/api/guard/outbound-check", response_model=OutboundCheckResponse)
 def outbound_check(request: OutboundCheckRequest):
