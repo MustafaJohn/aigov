@@ -74,6 +74,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!docIR?.blocks?.length) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resets once per document load, not on every render
       setDetectedPracticeArea('general');
       setPracticeArea('general');
       return;
@@ -118,6 +119,7 @@ export default function Home() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
+          // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from localStorage on mount
           setNotes(parsed);
           setActiveNoteId(parsed[0].id);
         }
@@ -173,8 +175,8 @@ export default function Home() {
       setUnresolvedUncertain(0);
       setResolvedUncertainKeys(new Set());
       setActiveView('review');
-    } catch (err: any) {
-      setErrorMessage(`Failed to intake document: ${err.message}. Ensure backend is running on ${BACKEND_URL}.`);
+    } catch (err: unknown) {
+      setErrorMessage(`Failed to intake document: ${(err instanceof Error ? err.message : String(err))}. Ensure backend is running on ${BACKEND_URL}.`);
     } finally {
       setIsLoading(false);
     }

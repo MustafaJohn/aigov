@@ -17,7 +17,7 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
-import { Block, DetectedEntity, PracticeArea, PromptCategory, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
+import { Block, DetectedEntity, LegalNote, PracticeArea, PromptCategory, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
 import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
 import { compileProtectedDocument, downloadTextFile, restoreProtectedText } from '../lib/restore';
 
@@ -72,7 +72,7 @@ interface AILegalStudioProps {
   detectedPracticeArea?: PracticeArea;
   onPracticeAreaChange?: (area: PracticeArea) => void;
   onExecutePrompt: (tier: AITier, prompt: string, backendName?: string, practiceArea?: PracticeArea) => Promise<{ summary: string; inbound_warnings?: string[]; display_location?: string } | string>;
-  onAddToNotes: (title: string, content: string, category?: any) => void;
+  onAddToNotes: (title: string, content: string, category?: LegalNote['category']) => void;
   isLoading: boolean;
 }
 
@@ -158,13 +158,13 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setChatHistory((prev) => [...prev, aiMsg]);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setChatHistory((prev) => [
         ...prev,
         {
           id: `msg_${Date.now()}_err`,
           sender: 'assistant',
-          text: `Error: ${err.message}`,
+          text: `Error: ${(err instanceof Error ? err.message : String(err))}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);

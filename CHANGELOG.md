@@ -14,6 +14,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
     - multi-word ORG/place labels ("Companies House") still win
     - skipped: nouns with a determiner or possessive ("the Company agreed"), calendar words, labels, department words ("call Reception"), spans with an organisation word
     - `NON_PERSON_ROLE_WORDS` gains common department words
+  - Frontend lint errors already on `main` fixed so the new CI `make lint` step passes: `catch (err: any)` → `unknown` with a safe message, note `category` props typed as `LegalNote['category']`, and lint comments with reasons on the two one-time effect state updates in `page.tsx` and on `locator` in `lib/types.ts` (mirrors `Dict[str, Any]`). No behaviour change. `tsc` still has only the known `LayoutProps` error (non-blocking in CI).
   - `tests/detection_cases.py`: 4 new cases (attendance note, first names that spaCy labels as places, request objects, places and days after contact verbs that must stay unmasked) and 1 same-person pair.
 - **Verification:**
   - `make test`: pytest 228 passed. `tests/eval.py` passed with figures identical to the base commit (PERSON recall 100%, precision 98.3%). `tests/eval_ingestion.py`: 42/56 locally; the 14 failures are the known OCR checks without Tesseract.
