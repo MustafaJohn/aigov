@@ -259,7 +259,11 @@ class DetectionEngine:
 
     # ------------------------------------------------------------------------------------------
     def detect(self, doc_ir: DocumentIR) -> DetectionResult:
-        blocks: Dict[str, str] = {b.id: b.text for b in doc_ir.blocks if b.text and b.text.strip()}
+        blocks: Dict[str, str] = {
+            b.id: b.text
+            for b in doc_ir.blocks
+            if b.visibility != "metadata" and b.text and b.text.strip()
+        }
         block_order = {bid: i for i, bid in enumerate(blocks)}
         doc_lower_words = lowercase_words("\n".join(blocks.values()))
 

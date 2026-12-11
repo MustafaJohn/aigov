@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from app.parser.intake import intake_file                      # noqa: E402
 from app.detector.engine import DetectionEngine                # noqa: E402
 from app.guard.checker import GuardEngine                      # noqa: E402
-from app.models import OutboundCheckRequest                    # noqa: E402
+from app.models import Block, OutboundCheckRequest                    # noqa: E402
 from detection_cases import CASES, SAME_PERSON, DIFFERENT_PEOPLE  # noqa: E402
 
 ENGINE = DetectionEngine()
@@ -294,6 +294,22 @@ def test_org_stem_skips_gpe_city_names():
     assert "London" not in orgs
 
 
+def test_metadata_blocks_skipped_by_detector():
+    ir = intake_file("meta_skip_test.txt", b"Client Ms Amelia Hart attended the clinic.")
+    ir.blocks.append(
+        Block(
+            id="docx_meta_last_modified_by",
+            type="metadata",
+            text="Last Modified By: Vanshika Agarwal",
+            visibility="metadata",
+            order=len(ir.blocks),
+        )
+    )
+    det = ENGINE.detect(ir)
+    assert all(e.block_id != "docx_meta_last_modified_by" for e in det.entities)
+    assert any(e.text == "Ms Amelia Hart" and e.type == "PERSON" for e in det.entities)
+
+
 if __name__ == "__main__":
     print("=" * 70)
     print("RUNNING DETECTION REGRESSION SUITE")
@@ -326,6 +342,7 @@ if __name__ == "__main__":
     test_arther_bell_lowercase_and_overlap()
     test_public_reference_and_sort_code_dates()
     test_org_stem_skips_gpe_city_names()
+    test_metadata_blocks_skipped_by_detector()
     print("=" * 70)
     print("ALL DETECTION REGRESSION SUITE CASES PASSED!")
     print("=" * 70)

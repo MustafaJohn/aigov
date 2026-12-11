@@ -4,6 +4,20 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-12] - Skip `metadata` blocks in personal data detection (Amaan)
+- **Decision:** Excluded blocks with `visibility == "metadata"` from `DetectionEngine.detect()`.
+- **Reason:** Document properties (such as `Last Modified By` in `docProps/core.xml`) are already excluded from the visible review canvas and AI payload by default, so scanning them caused author/editor names not present in the document body to appear as phantom entities in Detected items.
+- **Key Changes:**
+  - `backend/app/detector/engine.py`: Filtered out `b.visibility == "metadata"` when building the `blocks` map in `DetectionEngine.detect()`.
+  - `tests/test_detection_regressions.py`: Added `test_metadata_blocks_skipped_by_detector`.
+- **Verification:**
+  - `tests/test_detection_regressions.py`: all cases passed (including `test_metadata_blocks_skipped_by_detector`).
+  - `tests/test_reviewer_fixes.py`: 42/42 passed.
+  - `tests/eval.py`: 105/105 recall (100.0%), 99.1% overall precision, outbound fail-safe gate passed.
+  - `tests/eval_ingestion.py`: 42/56 passed locally (14 failures are the known OCR checks on a machine without Tesseract).
+
+---
+
 ## [2026-12-10] - Detector bug fixes, classification refactor, in-place export/preview, and UI/UX streamlining (Amaan)
 - **Decision:** Fixed 9 detector/classification bugs from code review and lawyer feedback, extracted domain vocabularies into a dedicated data module, added in-place formatting-preserving export and preview for PDF/DOCX/XLSX, and streamlined the review/export UI.
 - **Key Changes:**
