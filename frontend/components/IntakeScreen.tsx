@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { ArrowRight, FileText, FileUp, Loader2, Lock, ScanSearch, ShieldCheck, Undo2 } from 'lucide-react';
+import { ArrowRight, FileText, FileUp, Loader2, Lock, ScanSearch, ShieldCheck } from 'lucide-react';
 import { SYNTHETIC_LEGAL_DOC } from '../lib/syntheticSamples';
 import { Button, cx } from './ui';
 
@@ -150,9 +150,6 @@ export const IntakeScreen: React.FC<IntakeScreenProps> = ({ onFileUpload, onSynt
           </Step>
           <Step icon={<ShieldCheck />} title="Checked again before it leaves" tone="seal">
             The outbound guard re-scans the masked text and blocks the request if anything looks personal.
-          </Step>
-          <Step icon={<Undo2 />} title="Names restored only in your browser">
-            The placeholder key never reaches the server or the AI provider.
           </Step>
         </ol>
       </aside>
