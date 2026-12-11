@@ -113,3 +113,7 @@ This document tracks the remaining MVP deliverables and post-MVP enhancements ga
 - **Summary:**
   - **Conflict checking:** Compare new client and matter details against existing records to flag potential conflicts of interest.
   - **Client onboarding:** Standardised checklists for onboarding new clients, collecting documents, and completing initial compliance checks.
+### 22. Build Knowledge Graph
+- **Labels:** `enhancement`, `compliance`
+- **Summary:**
+- ""Build knowledge graph to keep track user-related personal information""
