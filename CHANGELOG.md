@@ -4,6 +4,17 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-12] - Fix Dialog focus-stealing bug when typing in Add a case note modal (Amaan)
+- **Decision:** Stored `Dialog`'s `onClose` callback in a ref so the focus-management `useEffect` only depends on `[open]`.
+- **Reason:** Passing an inline `onClose` arrow function (such as in `SideBySideReview.tsx`'s "Add a case note" modal) caused `Dialog`'s `useEffect` to re-run on every keystroke and reset focus back to the first form field (`Title`), preventing typing in the note textarea.
+- **Key Changes:**
+  - `frontend/components/ui.tsx`: Added `onCloseRef` in `Dialog` and removed `onClose` from the focus-trap `useEffect` dependency array.
+- **Verification:**
+  - `npm --prefix frontend run lint`: passed (0 errors, 0 warnings).
+  - `npx --prefix frontend tsc -p frontend/tsconfig.json --noEmit`: passed (0 errors).
+
+---
+
 ## [2026-12-12] - Skip `metadata` blocks in personal data detection (Amaan)
 - **Decision:** Excluded blocks with `visibility == "metadata"` from `DetectionEngine.detect()`.
 - **Reason:** Document properties (such as `Last Modified By` in `docProps/core.xml`) are already excluded from the visible review canvas and AI payload by default, so scanning them caused author/editor names not present in the document body to appear as phantom entities in Detected items.
