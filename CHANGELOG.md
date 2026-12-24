@@ -4,6 +4,41 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-25] - Optional GLiNER NER backend (`DETECTOR_MODE=gliner`) with packing, dedupe, and noise filtering (Amaan)
+- **Decision:** Added GLiNER (`onnx-community/gliner_medium-v2.1` via ONNX Runtime FP32 by default) as an opt-in `DETECTOR_MODE=gliner` NER stage inside `DetectionEngine`, keeping all existing deterministic regexes, public-span suppression, deceased exclusion, clustering, placeholder allocation, and outbound guard unchanged. Heavy dependencies live in `backend/requirements-gliner.txt` so `backend/requirements.txt` and Render's 512 MB free tier remain unaffected.
+- **Reason:** Local benchmarking against fresh unseen legal documents (informal lowercase notes, non-Western names, messy forms, tech distractors, special-category data) showed GLiNER significantly outperforms `spaCy en_core_web_sm` raw NER (73.5% vs 55.9% recall and 4 vs 11 over-masks on `detection_cases.py`), while running orders of magnitude faster than CPU-hosted Qwen 2.5 7B. Packing, deduplication, and whitespace collapsing cut 26-page `Kabab-Ji.pdf` GLiNER inference from ~4.5 min down to ~65s on CPU (with 0/538 offset mismatches).
+- **Key Changes:**
+  - `backend/app/detector/gliner_ner.py` (new): Lazy singleton `GLiNERExtractor` with exact offset-mapped whitespace collapsing (`collapse_ws_with_map`), duplicate-block deduplication/replay, block packing (`GLINER_PACK_CHARS=1400`), length-sorted batching (`GLINER_BATCH_SIZE=4`), real multi-word ALL-CAPS `caps_pass` trigger, per-label thresholds, algorithmic stopword/generic-role/bare-title/bare-suffix filtering, and opt-in `GLINER_EMIT_LOCATIONS` / `GLINER_JOB_TITLES` toggles.
+  - `backend/app/detector/engine.py`: Added `detect_gliner(doc_ir)` reusing `_prepare_blocks` / `_finalize_detection`, optional `preserve_ids` on `_drop_ordinary_words` so high-confidence lowercase single-word GLiNER `PERSON` candidates stay `uncertain`, and major speed fixes in `_person_aliases` (substring pre-filter, **5.85s → 0.08s** on 26-page `Kabab-Ji.pdf`) and `_expand_lowercase_names` (block index + combined regex + `select_pipes(disable=["ner", "parser"])`, **4.97s → 0.21s**). End-to-end 26-page `Kabab-Ji.pdf` dropped **87.4s → 52.1s** (`GLiNER _ner`: 49.0s, all `engine.py`: 3.2s; identical 538 entities).
+  - `backend/app/main.py`: Routed `DETECTOR_MODE=gliner` to `detection_engine.detect_gliner(doc_ir)` (fails closed if optional deps are missing).
+  - `backend/requirements-gliner.txt` (new) & `backend/.env.example`: Isolated optional GLiNER/ONNX dependencies and documented `GLINER_*` env vars.
+  - `tests/test_gliner_ner.py` (new): Offline unit tests covering offset mapping, packing, real ALL-CAPS trigger, label thresholds, duplicate-block replay, noise filtering, lowercase preservation, and opt-in location emission.
+- **Verification:**
+  - `tests/test_gliner_ner.py`: all 6 offline unit checks passed.
+  - `tests/test_detection_regressions.py` (`rules`): all 34 cases + unit checks passed.
+  - `tests/eval.py` (`rules`): 105/105 recall (100.0%), 99.1% overall precision, 100.0% PERSON precision, outbound fail-safe gate passed.
+  - Live `DETECTOR_MODE=gliner` (`backend\venv`, `onnx-community/gliner_medium-v2.1` FP32 ONNX):
+    - `eval.py`: 103/105 recall (98.1%), 97.2% overall precision, **100.0% PERSON precision (0 FP)**, 100.0% ORGANISATION recall (85.7% P); only miss: 1 bare surname (2x); 20.42s across 7 docs incl. first-call model load.
+    - `detection_cases.py` (34 cases, 5.56s): `gate_fails=0`, `same_fails=0`, `diff_fails=0`; 1 mask miss (dictionary-word name pair), 2 over-masks (defined-term phrase, hospital name).
+  - Note: `onnx-community` quantized `model_int8.onnx`/`model_uint8.onnx`/`model_quantized.onnx` builds were tested and rejected for production because dynamic quantization suppressed lowercase-name confidence scores; default uses `onnx/model.onnx` (FP32).
+
+---
+
+## [2026-12-14] - Form-label filtering, passport/issue-date & address recall, and DOCX checkbox normalization (Amaan)
+- **Decision:** Fixed form-document false positives (`Post Code`, `Street Name`, `YYYY`, `Female`, `Old Style Paper Type`, `the Criminal Records Bureau`, labelled surname fields, tab-spanning names), added cross-block `PASSPORT` / `DOCUMENT_DATE` (`Date of issue`) and labelled/abbreviated `PHYSICAL_ADDRESS` detection, and normalized Wingdings/Symbol checkbox glyphs in `.docx` parsing.
+- **Reason:** Lawyer testing on a DBS identity application form surfaced vague form-label false positives, missed passport number/issue date across blocks, missed non-UK/abbreviated street addresses, and unreadable private-use Unicode checkbox glyphs.
+- **Key Changes:**
+  - `backend/app/detector/patterns.py`: Added `DOCUMENT_DATE` (mapped to `[DATE n]`) for `Date of issue`/`Date of expiry`/`Valid from`; expanded `PASSPORT` to allow parenthetical notes; added UK street abbreviations (`Rd.`, `St.`, `Ave.`, etc.) and labelled address fields (`Town`, `City`, `County`, `Country`, `Street Name...`, `Home Address`) to `PHYSICAL_ADDRESS`.
+  - `backend/app/detector/engine.py`: Expanded `LABEL_WORDS` and `PUBLIC_VENUE_OR_CLAUSE` (statutory vetting bodies); added `First Name`/`Middle Name`/`Forename`/`Surname` to `ROLE_PREFIX_REGEX`; excluded street-suffix spans from `PERSON` and label-prefixed `ORG` spans; added `_cross_block_id` for standalone IDs following `Passport Number`/`Driving Licence Number` blocks; split NER spans on `\t` in `_split_lines`.
+  - `backend/app/parser/docx_parser.py`: Normalized Wingdings/Symbol checkbox glyphs and `<w:sym>` codes to `[ ]` / `[x]` in `_run_text`.
+  - `tests/test_detection_regressions.py`: Added `test_form_labels_and_public_bodies_not_masked`, `test_cross_block_passport_and_issue_date`, and `test_docx_checkbox_glyph_normalization`.
+- **Verification:**
+  - `tests/test_detection_regressions.py`: all cases passed (including 3 new form/passport/checkbox regressions).
+  - `tests/test_gdpr_personal_data.py`: 10/10 passed.
+  - `tests/eval.py`: 105/105 recall (100.0%), 99.1% overall precision, 100.0% PERSON precision, outbound fail-safe gate passed.
+
+---
+
 ## [2026-12-12] - Remove browser-restoration step from IntakeScreen (Amaan)
 - **Decision:** Removed the fourth step ("Names restored only in your browser") from the "What happens to your document" list on the home screen.
 - **Key Changes:**
@@ -103,8 +138,8 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 ---
 
 ## [2026-12-10] - Detector finds names by grammatical role: bare first names and unseen full names (Rishi)
-- **Decision:** A capitalised proper noun that fills a slot only a person fills is now a person candidate, read from spaCy's dependency parse: the subject of a verb of speech or thought ("Morgan said"), the object of a verb of contact ("Call Rowan Ashby", "met Imogen") or the object of "with/to/from" after one ("spoke with Harper", "heard from Theo"). A full name found this way is confident; a single name is uncertain, so the lawyer must decide on it before any AI call.
-- **Reason:** In a synthetic attendance note, "Harper" and "Rowan Ashby" went through unmasked and "Morgan" was masked as an organisation. spaCy's small model (kept for the 512 MB host limit) misses names it has not seen or labels them as places, but its parse of the sentence is still right. First and preferred names are direct identifiers (PERSONAL_DATA_SPECIFICATION.md §2A). Fixed by grammatical rules, not by listing names.
+- **Decision:** A capitalised proper noun that fills a slot only a person fills is now a person candidate, read from spaCy's dependency parse: the subject of a verb of speech or thought (e.g. `"<Name> said"`), the object of a verb of contact (e.g. `"Call <Full Name>"`, `"met <First Name>"`) or the object of `"with/to/from"` after one (e.g. `"spoke with <First Name>"`, `"heard from <First Name>"`). A full name found this way is confident; a single name is uncertain, so the lawyer must decide on it before any AI call.
+- **Reason:** In a synthetic attendance note, bare first names and an unseen full name went through unmasked and one name was masked as an organisation. spaCy's small model (kept for the 512 MB host limit) misses names it has not seen or labels them as places, but its parse of the sentence is still right. First and preferred names are direct identifiers (PERSONAL_DATA_SPECIFICATION.md §2A). Fixed by grammatical rules, not by listing names.
 - **Key Changes:**
   - `backend/app/detector/engine.py`:
     - new `person_role_spans()` with generic verb and preposition sets
@@ -119,7 +154,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
   - Entities detected on every document in `tests/synthetic/` and `tests/fixtures/lor.txt` are the same as before.
   - Known limits:
     - a company that is the subject of a speech verb with no organisation word ("Acme said") is now an uncertain PERSON (it was previously missed)
-    - a sentence-initial name that spaCy tags as a common noun ("Harper confirmed…") is still missed unless the name appears elsewhere in a person role
+    - a sentence-initial name that spaCy tags as a common noun is still missed unless the name appears elsewhere in a person role
 
 ---
 
@@ -153,7 +188,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
   - **Detection, GDPR Classification & Custom Categories (`backend/app/detector/patterns.py`, `backend/app/detector/names.py`, `backend/app/detector/engine.py`, `frontend/components/SideBySideReview.tsx`, `frontend/components/EntityDatabaseTable.tsx`):**
     - Added `gdpr_category` (`ORDINARY_PERSONAL`, `SPECIAL_CATEGORY`, `CRIMINAL_OFFENCE`, `CORPORATE_BUSINESS`, `CUSTOM`) and `gdpr_summary` to distinguish personal data, Art 9 special category data, Art 10 criminal data, and corporate/company information.
     - Expanded `OPINION_ALLEGATION` (subjective opinions & emotional state, classified as `SPECIAL_CATEGORY` when emotional/mental-health related), `HEALTH_DATA`, `SPECIAL_CATEGORY`, `INDIRECT_IDENTIFIER` (combined indirect identifiers & incident timelines), `PERSONAL_ATTRIBUTE` (prose height, weight, physical appearance), `PHYSICAL_ADDRESS` (standalone flat/apartment/unit numbers), `COMPANY_REG_NUMBER`, `COMPANY_VALUATION`, and `BUSINESS_INFO`.
-    - Fixed lowercase full-name expansion (`_expand_lowercase_names` and multi-word `name_occurrences`, e.g., `'Arther'` + `'arther bell'`).
+    - Fixed lowercase full-name expansion (`_expand_lowercase_names` and multi-word `name_occurrences` for mixed/lowercase full names).
     - Added user-created custom annotation categories in `SideBySideReview.tsx` and GDPR tier filters/badges across `SideBySideReview.tsx` and `EntityDatabaseTable.tsx`.
 - **Verification:**
   - `tests/test_lawyer_feedback_detection.py`: 8/8 passing.
@@ -232,19 +267,19 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 ## [2026-11-20] - Week 3/4: Punch List Hardening, Non-Western Name Resolution, Universal Phone Detection & Intake Redesign (Engineer A)
 - **Decision:** Resolved all 15 punch-list vulnerability and precision gaps (P0 leak risks and P1 recall/precision gaps), enhanced personal identifier patterns (universal UK/international mobile and telephone detection, ordinals/ISO in DOB, 10-digit NHS numbers, card Luhn check), resolved non-Western name recognition and bare first-name cluster linking, eliminated redundant prompt-NER blocks in `main.py`, redesigned the frontend intake notice, and added a dual-mode redaction viewer.
 - **Reason:** Closes core security and usability blockers:
-  - People like "Courtney Hale" and "Simon Harcourt" were silently dropped by substring venue matching.
-  - ALL-CAPS names ("JOHN ALDRIDGE") and bracketed sensitive terms ("[JOHN ALDRIDGE]", "[AB 12 34 56 C]") were bypassing the outbound guard.
-  - Normal legal queries ("Summarise GDPR and SRA implications", "the £250,000 cap") were falsely blocked by a redundant prompt-NER pass.
-  - Spouses ("Mr Daniel Hale" and "Mrs Hale") and disparate entities were suffering placeholder collisions and type/placeholder mismatches.
+  - People with names containing venue-like substrings were silently dropped by substring venue matching.
+  - ALL-CAPS names and bracketed sensitive identifiers were bypassing the outbound guard.
+  - Normal legal queries (e.g. policy/regulatory terms or monetary caps) were falsely blocked by a redundant prompt-NER pass.
+  - Spouses sharing a surname and disparate entities were suffering placeholder collisions and type/placeholder mismatches.
   - Standalone non-Western first names were misclassified by spaCy as ORG or assigned separate clusters rather than sharing the full name's placeholder.
   - Mobile numbers in UK (`07xxx`), international (`+91`, `+1`), and labelled (`Mob`, `Tel. no:`) formats were missed.
   - The loud, flashing "INTAKE NOTICE" banner was visually disruptive on clean, ready documents.
 - **Key Changes:**
-  - `backend/app/detector/names.py` (new): Created dedicated entity parsing library (`parse_person()`, `is_strong_form()`, `person_forms()`, `has_org_indicator()`, `org_stem()`). Distinguishes distinctive surnames (`Vance`, `Aldridge`) requiring hard outbound blocks from common dictionary words (`Grant`, `Will`, `Rose`) routed to lawyer review. Handles Celtic/Norman particle names (`Ní`, `Ó`, `Mc`, `Mac`, `de`, `van`).
+  - `backend/app/detector/names.py` (new): Created dedicated entity parsing library (`parse_person()`, `is_strong_form()`, `person_forms()`, `has_org_indicator()`, `org_stem()`). Distinguishes distinctive surnames requiring hard outbound blocks from common dictionary words routed to lawyer review. Handles Celtic/Norman particle names (`Ní`, `Ó`, `Mc`, `Mac`, `de`, `van`).
   - `backend/app/detector/engine.py`:
     - Refactored to 7-stage deterministic pipeline (public legal span suppression, candidate generation with case-folding, evidence filtering, person clustering, span overlap resolution, typed placeholder allocation, occurrence propagation).
     - Added first-name ORG reclassification to `PERSON` for single words matching confirmed full names.
-    - Added bare-cluster merging so standalone first names (e.g. `Amaan`) link into owner clusters and share `[PERSON 1]` without numbering gaps or phantom clusters.
+    - Added bare-cluster merging so standalone first names link into owner clusters and share `[PERSON 1]` without numbering gaps or phantom clusters.
   - `backend/app/detector/patterns.py`:
     - Replaced substring matching in `PUBLIC_VENUE_OR_CLAUSE` with word-boundary regex (`\b(?:court|tribunal|...)\b`).
     - Extended `COMPANY_REGEX` for ALL-CAPS corporate suffixes.
@@ -341,18 +376,18 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 - **Reason:** Satisfies Phase 1 Week 2/3 core governance requirements: eliminates cross-category placeholder pollution, prevents over-aggressive entity conversion, secures the outbound guard fail-safe when active entities are omitted, stops false blocks on common English words, protects structured PII from being swallowed, and ensures strict adherence to Ground Rule 1 (zero hardcoded name lists).
 - **Key Changes:**
   - `backend/app/detector/engine.py`:
-    - **Typed Registry Key & Late Allocation:** Added `entity_type` to `EntityRegistry` key `(prefix, text)`. Allocated placeholders only after all candidate extraction, reclassification, identity clustering, and deduplication are complete. Completely prevents entities like `Marcus Sterling (Executive)` from receiving an organisation placeholder (`[ORG 1]`).
-    - **Dropped First-Name Reclassification:** Dropped first-name cross-referencing for organisations so entities like `Morgan Stanley`, `John Lewis`, and `Marks & Spencer` are never converted to people based on first name alone.
+    - **Typed Registry Key & Late Allocation:** Added `entity_type` to `EntityRegistry` key `(prefix, text)`. Allocated placeholders only after all candidate extraction, reclassification, identity clustering, and deduplication are complete. Completely prevents reclassified parenthetical-role person names from receiving an organisation placeholder (`[ORG 1]`).
+    - **Dropped First-Name Reclassification:** Dropped first-name cross-referencing for organisations so commercial brands containing personal first names are never converted to people based on first name alone.
     - **Role Regex Restraint & Punctuation:** Restricted `ROLE_PREFIX_REGEX` delimiters to `:` and `-` (excluding bare commas). Added non-person role filters (`resources`, `team`, `department`, `not provided`). Set unconfirmed role-based matches to `tier: "uncertain"` (0.75).
-    - **Initial-Based Disambiguation:** Extended surname resolution to resolve initials (e.g. `P. Smith` resolves to `Peter Smith`, not `John Smith`).
-    - **Ambiguous Titled Mentions:** Marked ambiguous titled references (e.g. `Mrs Patel` when both Meena and Priya are present) as `tier: "uncertain"` (0.70) rather than creating an artificial confident third cluster.
-    - **Organisation Stemming & Alias Resolution:** Added `extract_org_stem` to derive distinctive core stems (e.g. `Halden` from `Halden Logistics`), added stem to `surface_forms`, and detected standalone stem mentions as uncertain aliases.
-    - **Structured Span Protection:** In `_deduplicate_spans`, carved out absolute protection for structured patterns (`PATTERNS`). Structured values (e.g. `DOB 01/02/1985`) can never be swallowed, trimmed, or overridden by adjacent or enclosing uncertain spans.
+    - **Initial-Based Disambiguation:** Extended surname resolution to resolve initials (e.g. `<Initial>. <Surname>` resolves to the matching full name cluster).
+    - **Ambiguous Titled Mentions:** Marked ambiguous titled references (when multiple people share the same surname) as `tier: "uncertain"` (0.70) rather than creating an artificial confident third cluster.
+    - **Organisation Stemming & Alias Resolution:** Added `extract_org_stem` to derive distinctive core stems from multi-word organisation names, added stem to `surface_forms`, and detected standalone stem mentions as uncertain aliases.
+    - **Structured Span Protection:** In `_deduplicate_spans`, carved out absolute protection for structured patterns (`PATTERNS`). Structured values (e.g. labelled dates of birth) can never be swallowed, trimmed, or overridden by adjacent or enclosing uncertain spans.
     - **User-Authored Metadata Scanning:** Scanned user-authored metadata fields (`author`, `creator`, `last_modified_by`, `title`, `subject`) for PII entities while ignoring software generator metadata (`Producer`, `Application`).
     - **Honest Docstring:** Updated module docstrings to truthfully describe lexical determiners, legal syntax, and boilerplate filters.
   - `backend/app/guard/checker.py`:
     - **Defense-in-Depth Structured Scan:** Updated `check_outbound` to scan both document text and prompt for raw structured PII directly, ensuring the gate blocks unmasked PII even if `active_entities: []`.
-    - **Case-Sensitive Word Boundary Matching:** Made name surface form matching case-sensitive so ordinary lowercase words (`rose`, `grant`, `will`, `grace`, `hope`, `may`, `wood`) are never falsely blocked.
+    - **Case-Sensitive Word Boundary Matching:** Made name surface form matching case-sensitive so ordinary lowercase dictionary words are never falsely blocked.
     - **Organisation Stem Harmonization:** Updated corporate stem extraction to strip suffixes like `logistics`, `partners`, `services`, `solicitors`, and `systems`.
   - `backend/app/main.py`:
     - **Unconditional Outbound Guard:** Removed `if active_entities:` guard bypass in `/api/llm/summarize`; `GuardEngine.check_outbound` is now unconditionally enforced on every dispatch.
@@ -391,7 +426,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 ---
 
 ## [2026-11-13] - Week 2: Dependency Preparation & Pattern Generalization (Engineer A - PR 3)
-- **Decision:** Added `spacy>=3.8.0` dependency to `backend/requirements.txt`, removed test-specific words from patterns (`Priya`, `Parties Background`), generalized matter reference format for initials (`KB/2026/0912`), added hyphenated surname recognition (`Adebayo-Clarke`), and supported ampersands in law firm names (`Kingsley & Barr LLP`).
+- **Decision:** Added `spacy>=3.8.0` dependency to `backend/requirements.txt`, removed hardcoded test-specific words from patterns, generalized matter reference format for initials, added hyphenated surname recognition, and supported ampersands in law firm names.
 - **Reason:** Sets up the foundation for Week 2 statistical NER and prevents test-suite overfitting while expanding coverage for genuine UK legal documents.
 - **Key Changes:**
   - `backend/requirements.txt`: Added `spacy>=3.8.0`.
@@ -419,7 +454,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 - **Decision:** Added unseen test documents from the review and upgraded `tests/eval.py` to measure Precision alongside Recall and print a complete false-positive backlog with sentence context.
 - **Reason:** Satisfies Phase 1 Week 1 mandate: "Make the harness honest. Record the real baseline. Print the false-positive backlog."
 - **Key Changes:**
-  - `tests/synthetic/test_06_adebayo_attendance_note.txt` & `.json`: Attendance note exercising hyphenated surnames (`Adebayo-Clarke`), law firms with ampersands (`Kingsley & Barr LLP`), child/client distinction, and un-prefixed surname aliases.
+  - `tests/synthetic/test_06_adebayo_attendance_note.txt` & `.json`: Attendance note exercising hyphenated surnames, law firms with ampersands, child/client distinction, and un-prefixed surname aliases.
   - `tests/synthetic/test_07_no_personal_data_clause.txt` & `.json`: Zero-PII commercial contract boilerplate (governing law, jurisdiction, severability) to evaluate false positive rates.
   - `tests/eval.py`: Added `FalsePositiveRecord` accumulator; added precision targets (`PERSON: >= 90%`, `ORGANISATION: >= 85%`); prints detailed false-positive backlog table with document name and sentence context; gates build failure on precision drop.
 - **Verification:** Baseline recorded on 7 synthetic test documents (105 seeded entities). Baseline surfaced false-positive backlog items to be resolved via statistical NER in Week 2.
@@ -451,7 +486,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
   - `backend/app/main.py`: Server-side outbound guard and prompt screening directly inside `/api/llm/summarize`. Any unmasked alias in text or prompt aborts dispatch before LLM inference. Inbound scan verification on response. Models schema kept frozen.
   - `frontend/components/AILegalStudio.tsx` & `AICopilotDrawer.tsx`: Feature-flagged off 5 extra workflows (`ENABLE_PHASE2_EXTENDED_TASKS = false`), locking Phase 1 to Executive Legal Summary. Added outbound gate status badge beside custom prompt input.
   - `frontend/components/AILegalStudio.tsx`: Implemented Deliverable 9 Output Review with toggleable/split views (Restored View, Protected AI Output, Side-by-Side), live placeholder restoration counter, and unrestored token alert badges.
-  - `frontend/components/SideBySideReview.tsx`: Deduplicated entity list by unique value with mention counter (e.g. `Apex Global Solutions (3×)`). Added Uncertain Items Gate with mandatory Confirm/Dismiss resolution. Gated the "Open in AI Assistant" button until all uncertain items are resolved. Updated preview header to `PROTECTED PREVIEW (TYPED PLACEHOLDERS)`.
+  - `frontend/components/SideBySideReview.tsx`: Deduplicated entity list by unique value with mention counter (e.g. `[ORG 1] (3×)`). Added Uncertain Items Gate with mandatory Confirm/Dismiss resolution. Gated the "Open in AI Assistant" button until all uncertain items are resolved. Updated preview header to `PROTECTED PREVIEW (TYPED PLACEHOLDERS)`.
   - `tests/eval.py`: Added automated harness test for deliberately unmasked aliases (`run_fail_safe_harness_test`), verifying that leaving an unmasked alias in document text or prompt triggers a block. Added build failure exit code.
   - Verification: `tests/eval.py` passed with 100% recall (92/92, 0 misses) and `[OK] Outbound Fail-Safe Gate`. TypeScript check passed with 0 errors.
 
@@ -461,7 +496,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 - **Decision:** Replaced random jargon tokens (`XXX_1`, `XYZ_2`) with semantic typed placeholders (`[PERSON 1]`, `[ORG 2]`, `[ACCOUNT 1]`).
 - **Reason:** In legal analysis, the AI must understand semantic roles (employer vs employee, bank vs claim amount) while keeping client data 100% masked.
 - **Key Changes:**
-  - Implemented `EntityRegistry` in `engine.py` with universal dynamic type fallback (zero crashes on unknown/custom types) and alias unification (linking `Mr Vance` and `Vance` to `Jonathan Vance`'s placeholder).
+  - Implemented `EntityRegistry` in `engine.py` with universal dynamic type fallback (zero crashes on unknown/custom types) and alias unification (linking titled and bare-surname mentions to the same full-name placeholder).
   - Cleaned `patterns.py`: completely removed test-specific surnames from `COMMON_FIRST_NAMES` and fixed role regex prefix case-sensitivity.
   - Implemented `restoreProtectedText()` and typed placeholder generation in `frontend/lib/restore.ts`.
   - Updated all UI components, database tables, and exports to typed placeholders.
@@ -496,7 +531,7 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ### 2. Enhanced Name & Alias Resolution
 - **Decision:** Expanded entity detection in `patterns.py` and `engine.py` to support single-surname honorifics, signatory prefixes, capitalized headings, and full-name alias chaining.
-- **Reason:** Testing missed solo surnames (e.g., "Mrs Patel"), roles ("Sworn by"), title headings, and failed to link subsequent first-name mentions to full names.
+- **Reason:** Testing missed solo titled surnames, roles ("Sworn by"), title headings, and failed to link subsequent first-name mentions to full names.
 
 ### 3. PDF Intake & Scanned Form Handling
 - **Decision:** Upgraded `pdf_parser.py` to use layout mode and extract AcroForm interactive form fields; flagged image-only scans as `READY_WITH_WARNINGS`.

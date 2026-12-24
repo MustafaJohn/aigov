@@ -27,7 +27,7 @@ from app.detector.engine import DetectionEngine
 from app.guard.checker import GuardEngine
 from app.source_store import store_source_document
 from app.llm.client import execute_llm_summary
-from app.llm.llm_dispatch import get_dispatcher
+from app.llm.llm_dispatch import get_dispatcher  # DispatchError unused while private LLM NER is disabled
 from app.llm.audit import record_audit_event
 
 app = FastAPI(
@@ -86,8 +86,20 @@ async def upload_document(
                 detection=DetectionResult(doc_id=doc_ir.doc_id, entities=[], total_entities=0)
             )
 
-        # 3. Detect sensitive items
-        detection_res = detection_engine.detect(doc_ir)
+        # 3. Detect sensitive items ("rules" default or "gliner" local NER).
+        detector_mode = os.getenv("DETECTOR_MODE", "rules").strip().lower()
+        if detector_mode == "gliner":
+            detection_res = detection_engine.detect_gliner(doc_ir)
+        # --- Private LLM NER disabled (replaced by DETECTOR_MODE=gliner) ---
+        # elif detector_mode == "hybrid":
+        #     backend_name = os.getenv("PRIVATE_DETECTION_BACKEND", "private-gcp-ollama").strip() or "private-gcp-ollama"
+        #     try:
+        #         private_backend = dispatcher.for_tier("private", backend_name=backend_name)
+        #     except DispatchError:
+        #         private_backend = None
+        #     detection_res = await detection_engine.detect_hybrid(doc_ir, private_backend)
+        else:
+            detection_res = detection_engine.detect(doc_ir)
 
         return IntakeResponse(
             ir=doc_ir,

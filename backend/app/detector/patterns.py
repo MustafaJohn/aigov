@@ -60,9 +60,11 @@ PATTERNS = {
         "regex": re.compile(
             r"\b(?:(?:Flat|Apartment|Apt\.?|Unit|Suite|Room|House)\s+[A-Za-z0-9-]+\s*,\s*)?"
             r"\d{1,4}[A-Za-z]?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+"
-            r"(?:Street|Road|Avenue|Lane|Drive|Grove|Way|Close|Gardens|Court|Boulevard|Hill|Walk|Terrace|Square|Crescent|Place|Mews|Row|Green|Park|Rise|View|Vale|Parade|Wharf|Quay|Circus|Broadway|Alley|Heath|Common|Mount|Ridge|Estate)"
-            r"(?:,\s*[A-Z][a-z]+)?\b"
+            r"(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Lane|Ln\.?|Drive|Dr\.?|Grove|Gr\.?|Way|Close|Cl\.?|Gardens|Court|Ct\.?|Boulevard|Blvd\.?|Hill|Walk|Terrace|Terr\.?|Square|Sq\.?|Crescent|Cres\.?|Place|Pl\.?|Mews|Row|Green|Park|Rise|View|Vale|Parade|Wharf|Quay|Circus|Broadway|Alley|Heath|Common|Mount|Ridge|Estate)"
+            r"(?:,\s*[A-Z][a-z]+)?(?=\b|[.,;\s]|$)"
             r"|(?i:\b(?:Flat|Apartment|Apt\.?|Unit|Suite|Room)\s+(?:No\.?\s*)?(?:[A-Z]?\d{1,4}[A-Za-z]?|\d{1,4}-[A-Za-z0-9]+)(?:\s*,\s*[A-Z][A-Za-z0-9\s'&-]{2,35}(?:House|Court|Mansions|Apartments|Tower|Lodge|Place|Building|Block|Hall|Mews))?)\b"
+            r"|(?i:\b(?:(?:home|postal|residential|current|previous)\s+address|street\s+name(?:\s+and\s+number)?(?:/house\s+name)?|town|city|county|country)\b[ \t]*[:\-–][ \t]*)"
+            r"(?![.…\s]*(?:$|post\s*code|county|country))([A-Za-z0-9][A-Za-z0-9\s,'&-]{1,65}?)(?=(?:[ \t]+(?:Post\s*Code|Postcode|County|Country)\b|\t|[.;\n…]+|$))"
         ),
         "label": "Street Address",
     },
@@ -75,7 +77,8 @@ PATTERNS = {
     },
     "ONLINE_ID": {
         "regex": re.compile(
-            r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b"
+            r"https?://[^\s<>\"{}|\\^`\[\]]+(?<![.,;:!?)])"
+            r"|\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b"
             r"|\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b"
             r"|(?<![\w.])@[A-Za-z][A-Za-z0-9_.]{2,29}\b(?!\.[A-Za-z]{2,})"
             r"|(?i:\b(?:username|user\s+id|handle|online\s+(?:tag|id|identifier)|cookie\s+id|device\s+id|imei|imsi|mac\s+address|ip\s+address|social\s+media|linkedin|twitter|instagram)[ \t]*[:\-–][ \t]*)([A-Za-z0-9@_/-][A-Za-z0-9@._/-]{2,59}(?<![.:]))"
@@ -120,7 +123,7 @@ PATTERNS = {
         "label": "Phone Number",
     },
     "PASSPORT": {
-        "regex": re.compile(r"(?i:\b(?:passport|ppt|passport\s+no\.?|passport\s+number)\s*[:#\-–]?\s*)([A-Z0-9]{8,10})\b"),
+        "regex": re.compile(r"(?i:\b(?:passport|ppt|passport\s+no\.?|passport\s+number)(?:\s*\([^)]*\))?\s*[:#\-–]?\s*)([A-Z0-9]{8,10})\b"),
         "label": "Passport Number",
     },
     "DRIVING_LICENCE": {
@@ -206,6 +209,13 @@ PATTERNS = {
             r"(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{2,4})\b"
         ),
         "label": "Date of Birth",
+    },
+    "DOCUMENT_DATE": {
+        "regex": re.compile(
+            r"(?i:\b(?:date\s+of\s+(?:issue|expiry|expiration)|issue\s+date|expiry\s+date|valid\s+from|valid\s+until|expires?\s+on)\s*(?:is\s+)?[:\-–]?\s*)"
+            r"(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{2,4})\b"
+        ),
+        "label": "Document Date",
     },
     # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment, physical & mental health)
     "HEALTH_DATA": {
@@ -323,7 +333,7 @@ PLACEHOLDER_PREFIX = {
     "ACCOUNT_NUMBER": "ACCOUNT", "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
     "LOCATION_COORDS": "LOCATION", "ONLINE_ID": "ONLINE ID",
     "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE", "VEHICLE_REG": "VEHICLE",
-    "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE",
+    "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "DOCUMENT_DATE": "DATE",
     "COMPANY_REG_NUMBER": "COMPANY REG", "COMPANY_VALUATION": "VALUATION", "BUSINESS_INFO": "BUSINESS INFO",
     "REFERENCE": "REF",
     "HEALTH_DATA": "HEALTH", "BIOMETRIC_GENETIC": "BIOMETRIC", "SPECIAL_CATEGORY": "SPECIAL CATEGORY",

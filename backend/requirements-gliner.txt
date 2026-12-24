@@ -1,0 +1,13 @@
+# Optional dependencies for DETECTOR_MODE=gliner (kept separate from requirements.txt
+# so Render's 512 MB free tier stays lightweight).
+#
+# Install CPU-only PyTorch first to avoid pulling large CUDA wheels:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch
+#   pip install -r backend/requirements-gliner.txt
+#
+# Recommended production host: Docker container with >= 4 GB RAM (+ tesseract-ocr).
+gliner>=0.2.31
+onnxruntime>=1.20.0
+huggingface_hub>=0.23.0
+transformers>=4.51.3
+sentencepiece>=0.2.0

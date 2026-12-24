@@ -310,6 +310,139 @@ def test_metadata_blocks_skipped_by_detector():
     assert any(e.text == "Ms Amelia Hart" and e.type == "PERSON" for e in det.entities)
 
 
+def test_form_labels_and_public_bodies_not_masked():
+    text = (
+        "Disclosure & Barring Service Identity Form for Standard\n"
+        "Male [ ] Female\n"
+        "Used from YYYY to: YYYY\n"
+        "1. Street Name and Number/House name - 203 Westminster Bridge Rd\n"
+        "Town - London. Post Code - SE1 7FS\n"
+        "3. Street Name and Number/House name - Sackville Street\n"
+        "Town - Saharanpur, Uttar Pradesh  Post Code\n"
+        "Old Style Paper Type\n"
+        "I consent to the Criminal Records Bureau completing checks.\n"
+        "Name: Priya Patel\tSignature: Priya\n"
+    )
+    ir = intake_file("dbs_form_synthetic.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    masked_texts = {e.text for e in det.entities}
+    for fp in ("Post Code", "Street Name", "Street", "YYYY", "Female", "Old Style Paper Type", "the Criminal Records Bureau"):
+        assert fp not in masked_texts, f"Unexpected false positive {fp!r} in {masked_texts}"
+    assert "203 Westminster Bridge Rd" in masked_texts
+    assert "Sackville Street" in masked_texts
+    assert "Saharanpur, Uttar Pradesh" in masked_texts
+    assert "SE1 7FS" in masked_texts
+    assert "Priya Patel" in masked_texts
+    assert not any("Signature" in e.text for e in det.entities)
+
+
+def test_cross_block_passport_and_issue_date():
+    text = (
+        "Passport Number (Any current and valid passport or UK Biometric residence permit)\n"
+        "P9182736\n"
+        "Date of issue - 20/06/2023\n"
+    )
+    ir = intake_file("passport_synthetic.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    assert any(e.type == "PASSPORT" and e.text == "P9182736" for e in det.entities)
+    assert any(e.type == "DOCUMENT_DATE" and e.text == "20/06/2023" for e in det.entities)
+
+
+def test_comma_list_not_surname_first():
+    text = "Stack: AWS, Azure, GCP. Vector: FAISS, Pinecone. Tools: SQL, Python. Hearing list: SMITH, John v PATEL, Meena."
+    ir = intake_file("comma_list.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    person_texts = {e.text for e in det.entities if e.type == "PERSON"}
+    assert "SMITH, John" in person_texts
+    assert "PATEL, Meena" in person_texts
+    assert "AWS, Azure" not in person_texts
+    assert "Azure, GCP" not in person_texts
+    assert "FAISS, Pinecone" not in person_texts
+    assert "SQL, Python" not in person_texts
+
+
+def test_docx_checkbox_glyph_normalization():
+    import io
+    import docx
+
+    doc = docx.Document()
+    doc.add_paragraph("Title\tMr \uf072\tMrs \uf0fe")
+    buf = io.BytesIO()
+    doc.save(buf)
+    ir = intake_file("checkboxes.docx", buf.getvalue())
+    assert any("Mr [ ]" in b.text and "Mrs [x]" in b.text for b in ir.blocks)
+
+
+def test_dbs_form_docx_end_to_end():
+    """Full synthetic DBS form .docx matching real layout without committing personal data."""
+    import io
+    import docx
+
+    doc = docx.Document()
+    paragraphs = [
+        "Disclosure & Barring Service Identity Form for Standard and Enhanced Disclosures",
+        "Company name of employer – Acme Legal Clinic",
+        "Position applied for – Student Advisor",
+        "Title \tMr   \uf072   Mrs \uf072   Miss \uf072   Ms \uf0fe   Other \uf072",
+        "Male \uf072\t Female \uf0fe",
+        "First Name- Priya",
+        "Surname - Nair",
+        "Date of Birth – 14/03/1998",
+        "Mobile Number - +44 7700900123",
+        "Email – priya.nair@example.com",
+        "1 Any other surname used: ……………………………        Used from YYYY\t\tto: YYYY",
+        "1. Street Name and Number/House name- 102 High Street Rd",
+        "Town- London.  Post Code- SE1 7FS",
+        "COUNTRY – United Kingdom",
+        "3. Street Name and Number/House name – Sackville Street",
+        "Town – Manchester   Post Code M1 3BB",
+        "4. Street Name and Number/House name -",
+        "Town – Saharanpur, Uttar Pradesh  Post Code",
+        "COUNTRY - India",
+        "Passport Number (Any current and valid passport or UK Biometric residence permit)",
+        "P9182736",
+        "Date of issue – 20/06/2023",
+        "Photocard         YES  \t\uf0fe\tOld Style Paper Type (No longer valid after 08/06/15)         YES  \t\uf072",
+        "I consent to the Criminal Records Bureau completing various data checks for my Disclosure.",
+        "Name: Priya Nair\tSignature:  Priya",
+    ]
+    for p in paragraphs:
+        doc.add_paragraph(p)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    ir = intake_file("dbs_form_synthetic.docx", buf.getvalue())
+    det = ENGINE.detect(ir)
+    masked = {(e.type, e.text) for e in det.entities}
+    masked_texts = {e.text for e in det.entities}
+
+    # Must detect all synthetic personal data
+    assert ("ORGANISATION", "Acme Legal Clinic") in masked
+    assert ("PERSON", "Priya") in masked
+    assert ("PERSON", "Nair") in masked
+    assert ("PERSON", "Priya Nair") in masked
+    assert ("DATE_OF_BIRTH", "14/03/1998") in masked
+    assert ("PHONE", "+44 7700900123") in masked
+    assert ("EMAIL", "priya.nair@example.com") in masked
+    assert ("PHYSICAL_ADDRESS", "102 High Street Rd") in masked
+    assert ("PHYSICAL_ADDRESS", "London") in masked
+    assert ("UK_POSTCODE", "SE1 7FS") in masked
+    assert ("PHYSICAL_ADDRESS", "Sackville Street") in masked
+    assert ("PHYSICAL_ADDRESS", "Manchester") in masked
+    assert ("UK_POSTCODE", "M1 3BB") in masked
+    assert ("PHYSICAL_ADDRESS", "Saharanpur, Uttar Pradesh") in masked
+    assert ("PASSPORT", "P9182736") in masked
+    assert ("DOCUMENT_DATE", "20/06/2023") in masked
+
+    # Must NOT flag vague form labels or statutory bodies
+    for fp in ("Post Code", "Street Name", "Street", "YYYY", "Female", "Old Style Paper Type", "the Criminal Records Bureau"):
+        assert fp not in masked_texts, f"Unexpected false positive {fp!r}"
+    assert not any("Signature" in t for t in masked_texts)
+
+    # Checkboxes normalized
+    assert any("Ms [x]" in b.text and "Mr   [ ]" in b.text for b in ir.blocks)
+
+
 if __name__ == "__main__":
     print("=" * 70)
     print("RUNNING DETECTION REGRESSION SUITE")
@@ -343,6 +476,10 @@ if __name__ == "__main__":
     test_public_reference_and_sort_code_dates()
     test_org_stem_skips_gpe_city_names()
     test_metadata_blocks_skipped_by_detector()
+    test_form_labels_and_public_bodies_not_masked()
+    test_cross_block_passport_and_issue_date()
+    test_docx_checkbox_glyph_normalization()
+    test_dbs_form_docx_end_to_end()
     print("=" * 70)
     print("ALL DETECTION REGRESSION SUITE CASES PASSED!")
     print("=" * 70)

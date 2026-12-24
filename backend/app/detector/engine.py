@@ -21,13 +21,20 @@ Pipeline (one method per stage, in order):
 Rules are generic English/UK legal-drafting conventions. No client, matter or test-document
 values belong here.
 """
+import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.models import DocumentIR, DetectedEntity, DetectionResult
 from app.detector.spacy_loader import get_nlp
+# Private LLM NER disabled (replaced by DETECTOR_MODE=gliner). Keep commented for reference.
+# from app.detector.llm_ner import extract_entities_with_llm
+from app.detector.gliner_ner import get_gliner_extractor
+
+logger = logging.getLogger("aigov.detector.engine")
 from app.detector.names import (
     TITLE_GENDER, ORDINARY_NAME_WORDS, PersonName, has_org_indicator, is_all_caps, lowercase_words,
     name_occurrences, org_stem, parse_person, person_forms, NAME_TOKEN,
@@ -40,7 +47,8 @@ from app.detector.patterns import (
 
 # A NER span containing one of these whole words is a court, venue or standard clause heading
 PUBLIC_VENUE_OR_CLAUSE = re.compile(
-    r"\b(?:court|tribunal|justice\s+centre|magistrates|jurisdiction|severability|entire\s+agreement|governing\s+law|confidentiality|warranties|indemnities)\b",
+    r"\b(?:court|tribunal|justice\s+centre|magistrates|jurisdiction|severability|entire\s+agreement|governing\s+law|confidentiality|warranties|indemnities|"
+    r"disclosure\s*(?:&|and)\s*barring\s+service|criminal\s+records\s+bureau)\b",
     re.IGNORECASE,
 )
 STREET_SUFFIX = re.compile(r"\b(?:road|street|avenue|lane|drive|way|close|grove|gardens|terrace|square|crescent)$", re.IGNORECASE)
@@ -52,6 +60,13 @@ LABEL_WORDS = {"attendance", "note", "tel", "telephone", "email", "e-mail", "pho
                "dob", "d.o.b", "client", "matter", "ref", "reference", "our", "your", "signed", "dated", "name",
                "role", "title", "position", "contact", "address", "date", "amount", "account", "sort", "code",
                "status", "type", "description", "notes", "total", "department", "number", "no",
+               # form-field labels & date-format placeholders
+               "post", "postcode", "street", "town", "city", "county", "country", "surname", "forename",
+               "forenames", "middle", "first", "last", "birth", "gender", "sex", "male", "female", "other",
+               "yes", "no", "month", "year", "yyyy", "mm", "dd", "signature", "finder", "disclosure",
+               "certificate", "photocard", "paper", "style", "old", "applicant", "declaration",
+               "identification", "passport", "driving", "licence", "license", "biometric", "residence",
+               "permit", "valid", "issue", "expiry",
                # document-structure headings
                "order", "judgment", "schedule", "exhibit", "defence", "particulars", "claim", "statement", "witness",
                "consent", "application", "appendix", "annex", "between", "recitals", "background", "summary",
@@ -67,11 +82,12 @@ CORPORATE_ACRONYMS = {"LLP", "PLC", "LTD", "LLC", "INC"}
 CAPS_HEADING_REGEX = re.compile(r"\b(?:STATEMENT|AFFIDAVIT|DEED|MEMORANDUM)\s+OF\s+([A-Z]{2,}(?:\s+[A-Z]{2,}){1,2})\b")
 
 # "Employee: Marcus Sterling", "Prepared by - Jane Doe", "signed by: arther bell"
-_ROLE_NAME = rf"{NAME_TOKEN}(?:[ \t]+{NAME_TOKEN}){{1,2}}"
-_LOWER_NAME_SEQ = r"[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?:[ \t]+[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){0,2}"
+_ROLE_NAME = rf"{NAME_TOKEN}(?: +{NAME_TOKEN}){{1,2}}"
+_LOWER_NAME_SEQ = r"[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?: +[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?){0,2}"
 ROLE_PREFIX_REGEX = re.compile(
     r"(?i:\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Fee\s+Earner|Partner|Director|Witness|"
-    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by|Attn|Attention|Dear)\b)"
+    r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|First\s+Name|Middle\s+Name|Forename|Surname|"
+    r"Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by|Attn|Attention|Dear)\b)"
     rf"[ \t]*[:\-–][ \t]*(?:(?i:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+)?({_ROLE_NAME}|{_LOWER_NAME_SEQ})(?!\w)"
 )
 _LOWER_TITLE_NAME_RE = re.compile(
@@ -258,7 +274,7 @@ class DetectionEngine:
         self.nlp = get_nlp()
 
     # ------------------------------------------------------------------------------------------
-    def detect(self, doc_ir: DocumentIR) -> DetectionResult:
+    def _prepare_blocks(self, doc_ir: DocumentIR):
         blocks: Dict[str, str] = {
             b.id: b.text
             for b in doc_ir.blocks
@@ -269,27 +285,44 @@ class DetectionEngine:
 
         public = self._public_spans(blocks)
         deceased_spans, deceased_names = self._deceased_info(blocks)
-        ner_ids: Set[str] = set()
-        ner_places: Set[str] = set()
         cands: List[DetectedEntity] = []
         for bid, text in blocks.items():
             cands += self._structured(bid, text)
             cands += self._rule_based(bid, text, text)
             if needs_caps_pass(text):
                 cands += [c for c in self._rule_based(bid, caps_normalised(text), text) if _has_caps_word(c.text)]
-        cands += self._ner(blocks, ner_ids, doc_lower_words, ner_places)
+        items = list(blocks.items())
+        for i in range(len(items) - 1):
+            _, prev_text = items[i]
+            curr_bid, curr_text = items[i + 1]
+            cands += self._cross_block_id(prev_text, curr_bid, curr_text)
+        return blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names, cands
 
+    def _finalize_detection(
+        self,
+        doc_ir: DocumentIR,
+        blocks: Dict[str, str],
+        block_order: Dict[str, int],
+        doc_lower_words: Set[str],
+        public: Dict[str, List[Tuple[int, int]]],
+        deceased_spans: Dict[str, List[Tuple[int, int]]],
+        deceased_names: Set[str],
+        cands: List[DetectedEntity],
+        ner_ids: Set[str],
+        ner_places: Set[str],
+        preserve_ids: Optional[Set[str]] = None,
+    ) -> DetectionResult:
         cands = self._drop_public(cands, public, ner_ids)
         cands = self._drop_deceased(cands, deceased_spans, deceased_names)
         parsed = self._reclassify_orgs_as_people(cands)
         cands += self._expand_lowercase_names(blocks, cands, parsed, public, deceased_spans)
-        cands = self._drop_ordinary_words(cands, ner_ids, parsed, doc_lower_words, blocks)
+        cands = self._drop_ordinary_words(cands, ner_ids, parsed, doc_lower_words, blocks, preserve_ids=preserve_ids)
 
         clusters, assignment = self._cluster_people(cands, parsed, blocks)
         alias_of: Dict[str, str] = {}
         cands += self._defined_term_aliases(blocks, cands, assignment, alias_of)
         cands += self._person_aliases(blocks, clusters, assignment, deceased_spans)
-        cands += self._org_aliases(blocks, cands, ner_places)
+        cands += self._org_aliases(blocks, cands, ner_places, alias_of)
 
         kept = self._deduplicate_spans(cands, blocks)
         self._allocate(kept, assignment, block_order, alias_of)
@@ -319,6 +352,139 @@ class DetectionEngine:
             entities_by_type=counts,
             gdpr_summary=gdpr_summary,
         )
+
+    def detect(self, doc_ir: DocumentIR) -> DetectionResult:
+        t0 = time.perf_counter()
+        blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names, cands = self._prepare_blocks(doc_ir)
+        ner_ids: Set[str] = set()
+        ner_places: Set[str] = set()
+        cands += self._ner(blocks, ner_ids, doc_lower_words, ner_places)
+        res = self._finalize_detection(
+            doc_ir, blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names,
+            cands, ner_ids, ner_places,
+        )
+        logger.info(
+            "Rules detection completed in %.2fs (blocks=%d, entities=%d).",
+            time.perf_counter() - t0,
+            len(blocks),
+            res.total_entities,
+        )
+        return res
+
+    def detect_gliner(self, doc_ir: DocumentIR) -> DetectionResult:
+        """
+        GLiNER detection: deterministic regexes + rule-based matchers + GLiNER NER.
+        Replaces spaCy `_ner` while keeping all existing downstream governance stages.
+        Fails closed (raises) if GLiNER optional dependencies are missing or fail to load.
+        """
+        t0 = time.perf_counter()
+        blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names, cands = self._prepare_blocks(doc_ir)
+        ner_ids: Set[str] = set()
+        ner_places: Set[str] = set()
+        extractor = get_gliner_extractor()
+        gliner_cands, preserve_ids = extractor.extract(
+            blocks=blocks,
+            ner_ids=ner_ids,
+            doc_lower_words=doc_lower_words,
+            ner_places=ner_places,
+            nlp=self.nlp,
+            label_words=LABEL_WORDS,
+            function_words=FUNCTION_WORDS,
+            non_person_role_words=NON_PERSON_ROLE_WORDS,
+            public_venue_re=PUBLIC_VENUE_OR_CLAUSE,
+            street_suffix_re=STREET_SUFFIX,
+            split_lines_fn=self._split_lines,
+            strip_possessive_fn=_strip_possessive,
+            caps_normalised_fn=caps_normalised,
+            overlaps_fn=_overlaps,
+        )
+        cands += gliner_cands
+        res = self._finalize_detection(
+            doc_ir, blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names,
+            cands, ner_ids, ner_places, preserve_ids=preserve_ids,
+        )
+        logger.info(
+            "GLiNER detection completed in %.2fs (blocks=%d, entities=%d).",
+            time.perf_counter() - t0,
+            len(blocks),
+            res.total_entities,
+        )
+        return res
+
+    # --- Private LLM NER (disabled; replaced by DETECTOR_MODE=gliner) ---
+    # async def detect_hybrid(self, doc_ir: DocumentIR, backend: Optional[Any]) -> DetectionResult:
+    #     """
+    #     Hybrid detection: deterministic regexes + rule-based matchers + private LLM NER.
+    #     Falls back to local spaCy NER if the private LLM is unavailable or fails.
+    #     """
+    #     t0 = time.perf_counter()
+    #     blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names, cands = self._prepare_blocks(doc_ir)
+    #     ner_ids: Set[str] = set()
+    #     ner_places: Set[str] = set()
+    #     fallback_reason: Optional[str] = None
+    #
+    #     if backend is None:
+    #         fallback_reason = "not configured or disabled"
+    #         cands += self._ner(blocks, ner_ids, doc_lower_words, ner_places)
+    #     else:
+    #         spacy_ids: Set[str] = set()
+    #         spacy_cands = self._ner(blocks, spacy_ids, doc_lower_words, ner_places)
+    #         try:
+    #             llm_ids: Set[str] = set()
+    #             llm_cands = await extract_entities_with_llm(
+    #                 blocks=blocks,
+    #                 backend=backend,
+    #                 ner_ids=llm_ids,
+    #                 ner_places=ner_places,
+    #                 label_words=LABEL_WORDS,
+    #                 public_venue_re=PUBLIC_VENUE_OR_CLAUSE,
+    #                 street_suffix_re=STREET_SUFFIX,
+    #             )
+    #             # True union with Policy §8 confidence tiers:
+    #             # - both spaCy and LLM agree -> "confident" (Confirmed)
+    #             # - only one detector found it -> "uncertain" (Suggested)
+    #             for lc in llm_cands:
+    #                 agreed = any(
+    #                     sc.block_id == lc.block_id and _overlaps((sc.start, sc.end), (lc.start, lc.end))
+    #                     for sc in spacy_cands
+    #                 )
+    #                 lc.tier = "confident" if agreed else "uncertain"
+    #             for sc in spacy_cands:
+    #                 agreed = any(
+    #                     lc.block_id == sc.block_id and _overlaps((lc.start, lc.end), (sc.start, sc.end))
+    #                     for lc in llm_cands
+    #                 )
+    #                 if not agreed:
+    #                     sc.tier = "uncertain"
+    #                     cands.append(sc)
+    #                     ner_ids.add(sc.id)
+    #             cands += llm_cands
+    #             ner_ids |= llm_ids
+    #         except Exception as exc:
+    #             logger.warning("Private LLM detection failed (%s); falling back to local rules + spaCy.", type(exc).__name__)
+    #             fallback_reason = type(exc).__name__
+    #             cands += spacy_cands
+    #             ner_ids |= spacy_ids
+    #
+    #     if fallback_reason is not None:
+    #         warning = f"Private AI detector was unavailable ({fallback_reason}); fell back to local rules and spaCy."
+    #         if warning not in doc_ir.report.warnings:
+    #             doc_ir.report.warnings.append(warning)
+    #         if doc_ir.report.status == "READY":
+    #             doc_ir.report.status = "READY_WITH_WARNINGS"
+    #
+    #     res = self._finalize_detection(
+    #         doc_ir, blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names,
+    #         cands, ner_ids, ner_places,
+    #     )
+    #     logger.info(
+    #         "Hybrid detection completed in %.2fs (blocks=%d, entities=%d, fallback=%s).",
+    #         time.perf_counter() - t0,
+    #         len(blocks),
+    #         res.total_entities,
+    #         fallback_reason or "none",
+    #     )
+    #     return res
 
     # ------------------------------------------------------------------------------------------
     # 1. Public spans
@@ -384,6 +550,21 @@ class DetectionEngine:
     # ------------------------------------------------------------------------------------------
     # 2. Candidates
     # ------------------------------------------------------------------------------------------
+    @staticmethod
+    def _cross_block_id(prev_text: str, curr_bid: str, curr_text: str) -> List[DetectedEntity]:
+        """Match an ID value sitting alone on the block immediately after a Passport/Driving Licence label."""
+        prev = prev_text.strip()
+        curr = curr_text.strip()
+        if not curr or len(curr) > 24 or not any(ch.isdigit() for ch in curr):
+            return []
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9\s-]{4,20}[A-Z0-9]", curr):
+            return []
+        if re.match(r"(?i)^(?:passport|ppt)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–]?$", prev):
+            return [_entity(curr_bid, 0, len(curr), curr, "PASSPORT", 0.96)]
+        if re.match(r"(?i)^(?:driving\s+licen[cs]e|driver\s+licence)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–]?$", prev):
+            return [_entity(curr_bid, 0, len(curr), curr, "DRIVING_LICENCE", 0.96)]
+        return []
+
     def _structured(self, bid: str, text: str) -> List[DetectedEntity]:
         out = []
         for p_name, p in PATTERNS.items():
@@ -421,6 +602,11 @@ class DetectionEngine:
             if not any(self.nlp.vocab[t.lower()].is_stop for t in tokens):
                 add(m.start(1), m.end(1), "PERSON", 0.95)
         for m in SURNAME_FIRST_REGEX.finditer(original):
+            if re.match(r"\s*,\s*[A-Z]", original[m.end():]) or re.search(r",\s*$", original[:m.start()]):
+                continue                                      # 3+ item comma list ("SQL, Python, Docker"), not "SURNAME, Forename"
+            toks = [t for t in self.nlp(m.group(0)) if not t.is_punct and not t.is_space]
+            if toks and (all(t.pos_ == "NOUN" for t in toks) or toks[0].ent_type_ == "ORG"):
+                continue                                      # 2-item noun/acronym list ("FAISS, Pinecone", "SQL, Python")
             add(m.start(), m.end(), "PERSON", 0.90)
         for m in ROLE_PREFIX_REGEX.finditer(text):
             val = m.group(1)
@@ -431,7 +617,7 @@ class DetectionEngine:
                     for w in words
                 ):
                     add(m.start(1), m.end(1), "PERSON", 0.80, "uncertain")
-            elif not any(w.lower() in NON_PERSON_ROLE_WORDS for w in words):
+            elif not any(w.lower() in NON_PERSON_ROLE_WORDS for w in words) and not STREET_SUFFIX.search(val):
                 add(m.start(1), m.end(1), "PERSON", 0.75, "uncertain")
         for m in PARENTHETICAL_ROLE_REGEX.finditer(text):
             if not any(w.lower() in NON_PERSON_ROLE_WORDS for w in m.group(1).split()):
@@ -515,6 +701,8 @@ class DetectionEngine:
                             continue
                         if re.search(r"(?i)\s(?:v|vs|and|&)\.?\s", f" {clean} "):
                             continue                          # "John v PATEL" spans two parties
+                        if STREET_SUFFIX.search(clean):
+                            continue                          # "Sackville Street" is a street, not a person
                         if "," in clean and not SURNAME_FIRST_REGEX.fullmatch(clean):
                             continue
                         if from_caps_pass:
@@ -536,6 +724,9 @@ class DetectionEngine:
                             continue
                         if re.search(r"\s+[-–—]\s+(?:Your|My|Our|The|A|An|New|Update|Notice|Alert|Welcome|Confirmation|Receipt|Summary)\b", clean, re.IGNORECASE):
                             continue
+                        label_prefix = re.match(r"^([A-Za-z\s]+?)\s*[:\-–—]\s+.+$", clean)
+                        if label_prefix and all(w in LABEL_WORDS for w in label_prefix.group(1).lower().split()):
+                            continue                          # "Surname - Agarwal" is a labelled field, not an org
                         words = clean.split()
                         titled = words[0].strip(".,").lower() in TITLE_GENDER
                         celtic = len(words) in (2, 3) and bool(re.match(r"^(?:O'|Mc|Mac)[A-Z][a-z]+", words[-1]))
@@ -556,15 +747,17 @@ class DetectionEngine:
 
     @staticmethod
     def _split_lines(text: str, base: int) -> List[Tuple[str, int]]:
-        if "\n" not in text and "\r" not in text:
+        if "\n" not in text and "\r" not in text and "\t" not in text and "  " not in text and "|" not in text:
             return [(text, base)]
         out, cur = [], 0
-        for line in text.splitlines(keepends=True):
-            if line.strip():
+        for line in re.split(r"([\r\n\t|]+| {2,})", text):
+            if line and line.strip() and not re.fullmatch(r"[\r\n\t| ]+", line):
                 off = text.find(line, cur)
                 if off != -1:
                     cur = off + len(line)
                     out.append((line, base + off))
+            elif line:
+                cur += len(line)
         return out
 
     # ------------------------------------------------------------------------------------------
@@ -667,51 +860,66 @@ class DetectionEngine:
         if not seeds:
             return []
 
+        # Index candidates by block_id (avoids O(N^2) scan) and compile one regex for all seeds.
+        cands_by_block: Dict[str, List[DetectedEntity]] = {}
+        for c in cands:
+            cands_by_block.setdefault(c.block_id, []).append(c)
+
+        seed_alt = "|".join(re.escape(s) for s in sorted(seeds, key=len, reverse=True))
+        rx = re.compile(rf"(?<!\w)(?i:(?:{seed_alt}))[ \t]+([a-zà-ÿ]{{2,}}(?:-[a-zà-ÿ]{{2,}})?)(?!\w)")
+        seeds_lower = {s.lower() for s in seeds}
+
         added: List[DetectedEntity] = []
         docs_cache: Dict[str, object] = {}
-        for seed in sorted(seeds, key=len, reverse=True):
-            rx = re.compile(rf"(?<!\w)(?i:{re.escape(seed)})[ \t]+([a-zà-ÿ]{{2,}}(?:-[a-zà-ÿ]{{2,}})?)(?!\w)")
-            for bid, text in blocks.items():
-                for m in rx.finditer(text):
-                    overlapping = [c for c in cands if c.block_id == bid and _overlaps(m.span(), (c.start, c.end))]
-                    if any(c.type != "PERSON" or (c.start <= m.start() and m.end() <= c.end) for c in overlapping):
-                        continue
-                    second = m.group(1).lower()
-                    if (
-                        second in LABEL_WORDS
-                        or second in FUNCTION_WORDS
-                        or second in NON_PERSON_ROLE_WORDS
-                        or self.nlp.vocab[second].is_stop
-                    ):
-                        continue
-                    if any(_overlaps(m.span(), s) for s in public.get(bid, [])):
-                        continue
-                    if any(_overlaps(m.span(), s) for s in deceased_spans.get(bid, [])):
-                        continue
-                    doc = docs_cache.get(bid)
-                    if doc is None:
+        for bid, text in blocks.items():
+            text_low = text.lower()
+            if not any(s in text_low for s in seeds_lower):
+                continue
+            block_cands = cands_by_block.get(bid, ())
+            block_pub = public.get(bid, ())
+            block_dec = deceased_spans.get(bid, ())
+            for m in rx.finditer(text):
+                overlapping = [c for c in block_cands if _overlaps(m.span(), (c.start, c.end))]
+                if any(c.type != "PERSON" or (c.start <= m.start() and m.end() <= c.end) for c in overlapping):
+                    continue
+                second = m.group(1).lower()
+                if (
+                    second in LABEL_WORDS
+                    or second in FUNCTION_WORDS
+                    or second in NON_PERSON_ROLE_WORDS
+                    or self.nlp.vocab[second].is_stop
+                ):
+                    continue
+                if any(_overlaps(m.span(), s) for s in block_pub):
+                    continue
+                if any(_overlaps(m.span(), s) for s in block_dec):
+                    continue
+                doc = docs_cache.get(bid)
+                if doc is None:
+                    with self.nlp.select_pipes(disable=["ner", "parser"]):
                         doc = self.nlp(text)
-                        docs_cache[bid] = doc
-                    tok = next((t for t in doc if t.idx <= m.start(1) < t.idx + len(t.text)), None)
-                    if tok is not None and tok.pos_ not in ("PROPN", "NOUN"):
-                        continue
-                    if overlapping:
-                        target = overlapping[0]
-                        target.start = min(target.start, m.start())
-                        target.end = max(target.end, m.end())
-                        target.text = text[target.start:target.end]
-                        target.surface_forms = [target.text]
-                        target.tier = "confident"
-                        target.confidence = max(target.confidence, 0.88)
-                        parsed[target.id] = parse_person(target.text)
-                    else:
-                        ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.88, "confident")
-                        parsed[ent.id] = parse_person(ent.text)
-                        added.append(ent)
+                    docs_cache[bid] = doc
+                tok = next((t for t in doc if t.idx <= m.start(1) < t.idx + len(t.text)), None)
+                if tok is not None and tok.pos_ not in ("PROPN", "NOUN"):
+                    continue
+                if overlapping:
+                    target = overlapping[0]
+                    target.start = min(target.start, m.start())
+                    target.end = max(target.end, m.end())
+                    target.text = text[target.start:target.end]
+                    target.surface_forms = [target.text]
+                    target.tier = "confident"
+                    target.confidence = max(target.confidence, 0.88)
+                    parsed[target.id] = parse_person(target.text)
+                else:
+                    ent = _entity(bid, m.start(), m.end(), m.group(), "PERSON", 0.88, "confident")
+                    parsed[ent.id] = parse_person(ent.text)
+                    added.append(ent)
         return added
 
     def _drop_ordinary_words(self, cands: List[DetectedEntity], ner_ids: Set[str], parsed: Dict[str, PersonName],
-                             doc_lower_words: Set[str], blocks: Dict[str, str]) -> List[DetectedEntity]:
+                             doc_lower_words: Set[str], blocks: Dict[str, str],
+                             preserve_ids: Optional[Set[str]] = None) -> List[DetectedEntity]:
         """
         Drop uncorroborated NER guesses that the document itself shows are ordinary words:
           - a single-word PERSON guess whose word also appears in lower case ('Request' when the
@@ -739,7 +947,7 @@ class DetectionEngine:
 
         kept = []
         for c in cands:
-            if c.id not in ner_ids or c.tier != "uncertain":
+            if c.id not in ner_ids or c.tier != "uncertain" or (preserve_ids and c.id in preserve_ids):
                 kept.append(c)
                 continue
             words = [w for w in re.findall(r"[^\W\d_]+", c.text) if len(w) >= 3 and w.lower() not in FUNCTION_WORDS]
@@ -882,17 +1090,23 @@ class DetectionEngine:
                 first_count[cl.first_name.lower()] = first_count.get(cl.first_name.lower(), 0) + 1
 
         titles = ["Mr", "Mrs", "Ms", "Miss", "Dr", "Prof", "Lord", "Lady", "Sir", "Master", "Dame"]
+        block_lower = {bid: text.lower() for bid, text in blocks.items()}
         for cl in clusters:
             if len(cl.surname.replace(" ", "")) < 3:
                 continue
-            shared = surname_count[cl.surname.lower()] > 1
+            sur_low = cl.surname.lower()
+            shared = surname_count[sur_low] > 1
             forms = {cl.surname} | {f"{t}{d} {cl.surname}" for t in titles for d in ("", ".")}
             forms |= {f"{i}{sep}{cl.surname}" for i in cl.initials for sep in (". ", ".", " ")}
             if cl.first_name:
                 forms.add(f"{cl.first_name} {cl.surname}")
 
             for bid, text in blocks.items():
+                if sur_low not in block_lower[bid]:
+                    continue
                 for form in forms:
+                    if form.lower() not in block_lower[bid]:
+                        continue
                     for m in name_occurrences(text, form):
                         if deceased_spans and any(_overlaps(m.span(), ds) for ds in deceased_spans.get(bid, [])):
                             continue
@@ -916,7 +1130,10 @@ class DetectionEngine:
                             assignment[ent.id] = target
 
             if cl.first_name and len(cl.first_name) >= 3 and first_count.get(cl.first_name.lower()) == 1:
+                first_low = cl.first_name.lower()
                 for bid, text in blocks.items():
+                    if first_low not in block_lower[bid]:
+                        continue
                     for m in name_occurrences(text, cl.first_name):
                         if deceased_spans and any(_overlaps(m.span(), ds) for ds in deceased_spans.get(bid, [])):
                             continue
@@ -960,16 +1177,29 @@ class DetectionEngine:
         blocks: Dict[str, str],
         cands: List[DetectedEntity],
         ner_places: Set[str] = frozenset(),
+        alias_of: Optional[Dict[str, str]] = None,
     ) -> List[DetectedEntity]:
         """'Halden' wherever 'Halden Logistics Ltd' was found, unless NER tagged that stem as a place (GPE/LOC)."""
-        stems = {org_stem(c.text) for c in cands if c.type == "ORGANISATION" and has_org_indicator(c.text)}
+        stem_to_full = {
+            org_stem(c.text): c.text
+            for c in cands
+            if c.type == "ORGANISATION" and has_org_indicator(c.text)
+        }
         out = []
-        for stem in stems:
-            if len(stem) < 3 or stem.lower() in FUNCTION_WORDS or stem.lower() in ner_places:
+        for stem, full_name in stem_to_full.items():
+            if (
+                len(stem) < 3
+                or stem.lower() in FUNCTION_WORDS
+                or stem.lower() in ner_places
+                or re.fullmatch(r"[A-Z]{2,}s?", stem)
+            ):
                 continue
             for bid, text in blocks.items():
                 for m in name_occurrences(text, stem):
-                    out.append(_entity(bid, m.start(), m.end(), m.group(), "ORGANISATION", 0.85, "uncertain"))
+                    ent = _entity(bid, m.start(), m.end(), m.group(), "ORGANISATION", 0.85, "uncertain")
+                    out.append(ent)
+                    if alias_of is not None:
+                        alias_of[ent.id] = full_name
         return out
 
     # ------------------------------------------------------------------------------------------
@@ -980,12 +1210,25 @@ class DetectionEngine:
                   alias_of: Dict[str, str]) -> None:
         """Numbered in reading order, from each span's final type."""
         registry = EntityRegistry()
+        alias_by_text: Dict[str, str] = {}
+        for eid, full_name in alias_of.items():
+            for e in kept:
+                if e.id == eid:
+                    alias_by_text[" ".join(e.text.lower().split())] = full_name
+                    break
         for e in sorted(kept, key=lambda e: (block_order.get(e.block_id, 0), e.start)):
             if e.type == "PERSON":
                 cl = assignment.get(e.id)
                 key = f"cluster:{cl.cluster_id}" if cl else f"text:{' '.join(alias_of.get(e.id, e.text).lower().split())}"
             elif e.type == "ORGANISATION":
-                key = org_stem(alias_of.get(e.id, e.text))
+                norm = " ".join(e.text.lower().split())
+                target = alias_of.get(e.id) or alias_by_text.get(norm)
+                if target:
+                    key = org_stem(target)
+                elif has_org_indicator(e.text) and not re.search(r"\b[A-Z]{2,}s?\s*&", e.text):
+                    key = org_stem(e.text)
+                else:
+                    key = norm
             else:
                 key = re.sub(r"[\s\-]", "", e.text)
             e.canonical_id, e.placeholder = registry.allocate(e.type, key)
@@ -1071,6 +1314,8 @@ class DetectionEngine:
                         cleaned.append(ent)
 
             def _prio(x: DetectedEntity) -> int:
+                if x.type in ("ONLINE_ID", "EMAIL"):
+                    return -1
                 if x.type in HIGH_PRIORITY_STRUCTURED:
                     return 0
                 if x.type not in PATTERNS:

@@ -5,6 +5,7 @@ backend/venv/
 !.env.example
 frontend/node_modules/
 frontend/.next/
+ca.key
 
 old_files/
 *.zip
