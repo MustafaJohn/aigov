@@ -37,19 +37,34 @@ RT_CUSTOM_PROPS = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 # Run-level text extraction
 # --------------------------------------------------------------------------------------
 
+_CHECKBOX_TRANSLATION = str.maketrans({
+    "\uf072": "[ ]", "\uf06f": "[ ]", "\uf0a8": "[ ]", "\u2610": "[ ]",
+    "\uf0fe": "[x]", "\uf052": "[x]", "\uf0fc": "[x]", "\u2611": "[x]", "\u2612": "[x]",
+    "\uf020": " ",
+})
+_SYM_UNCHECKED = {"F072", "F06F", "F0A8", "0072", "006F"}
+_SYM_CHECKED = {"F0FE", "F052", "F0FC", "00FE", "0052"}
+
+
 def _run_text(r: etree._Element, deleted: bool = False) -> str:
-    """Text of one w:r, honouring tabs and breaks. Deleted runs hold w:delText instead of w:t."""
+    """Text of one w:r, honouring tabs, breaks, and Wingdings/Symbol checkbox glyphs."""
     parts: List[str] = []
     for child in r:
         tag = etree.QName(child).localname
         if tag == ("delText" if deleted else "t"):
-            parts.append(child.text or "")
+            parts.append((child.text or "").translate(_CHECKBOX_TRANSLATION))
         elif tag == "tab":
             parts.append("\t")
         elif tag in ("br", "cr"):
             parts.append("\n")
         elif tag == "sym":
-            parts.append("?")
+            ch = (child.get(W + "char") or "").upper()
+            if ch in _SYM_CHECKED:
+                parts.append("[x]")
+            elif ch in _SYM_UNCHECKED:
+                parts.append("[ ]")
+            else:
+                parts.append("?")
     return "".join(parts)
 
 
