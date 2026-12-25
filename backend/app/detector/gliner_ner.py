@@ -494,3 +494,13 @@ def get_gliner_extractor() -> GLiNERExtractor:
     if _extractor is None:
         _extractor = GLiNERExtractor(GLiNERConfig())
     return _extractor
+
+
+def set_gliner_model(model: Any, model_name: str = MODEL_NAME, use_onnx: bool = False) -> GLiNERExtractor:
+    """Register a pre-loaded GLiNER model (e.g. from FastAPI lifespan) as the shared singleton."""
+    global _extractor
+    _extractor = GLiNERExtractor(
+        GLiNERConfig(model_name=model_name, use_onnx=use_onnx),
+        model=model,
+    )
+    return _extractor

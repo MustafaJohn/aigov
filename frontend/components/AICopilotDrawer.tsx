@@ -7,7 +7,7 @@ import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib
 import { downloadTextFile, restoreProtectedText } from '../lib/restore';
 import { Badge, cx, IconButton, inputClass } from './ui';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
 
 /** Message ids are created in event handlers, never during render. */
 const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;

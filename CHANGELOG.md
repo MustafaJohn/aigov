@@ -4,6 +4,28 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-26] - GLiNER default startup loading, health/CORS hardening, and Cloud Run deployment (Amaan)
+- **Decision:** Made GLiNER (`onnx-community/gliner_medium-v2.1`, FP32 ONNX) the default detector loaded once at FastAPI startup, added `/health`, tightened `ALLOWED_ORIGINS` env parsing, added `backend/backends.json`, and deployed both `legal-backend` and `legal-frontend` to Google Cloud Run (`europe-west2`).
+- **Reason:** Eliminate cold per-request GLiNER model loading, ensure the Docker image runs completely offline (`HF_HUB_OFFLINE=1`) using the benchmarked medium FP32 ONNX model while keeping the rule-based pipeline intact, and deploy the full app with fail-closed backend config.
+- **Key Changes:**
+  - `backend/app/detector/gliner_ner.py`: Added `set_gliner_model()` so the startup-loaded model is registered as the shared singleton used by `DetectionEngine.detect_gliner()`.
+  - `backend/app/main.py`: Added `@asynccontextmanager async def lifespan(app)` to load `GLINER_MODEL` (default `MODEL_NAME` = `onnx-community/gliner_medium-v2.1`, auto-enabling ONNX for `onnx-community/*`) once into `app.state.ner` and `set_gliner_model()`; switched `DETECTOR_MODE` default from `"rules"` to `"gliner"` (rules + GLiNER NER; `"rules"` remains opt-in for legacy spaCy NER); added `GET /health` alongside `GET /api/health`; tightened `ALLOWED_ORIGINS` to read strictly from env with whitespace trimming and fallback to `http://localhost:3000`.
+  - `backend/backends.json`, `backend/.dockerignore`, `backend/.gcloudignore`, `backend/Dockerfile`, `backend/requirements.txt`, `backend/.env.example`: Added non-secret `backends.json` referenced via `LLM_BACKENDS_CONFIG=/app/backends.json`; pre-cached `onnx-community/gliner_medium-v2.1` FP32 ONNX in Docker with `HF_HUB_OFFLINE=1` and `DETECTOR_MODE=gliner`; re-enabled `spacy` + `en_core_web_sm` in `requirements.txt` (still used for stopword/POS helpers); added `tesseract-ocr` to `Dockerfile` for scanned PDF OCR; excluded `venv/`, `.env*`, `certs/`, and build artifacts from Docker/Cloud Build uploads.
+  - `frontend/app/page.tsx`, `frontend/components/AICopilotDrawer.tsx`, `frontend/components/AILegalStudio.tsx`, `frontend/lib/restore.ts`: Switched API base URL to `process.env.NEXT_PUBLIC_API_URL` (with fallback to `NEXT_PUBLIC_BACKEND_URL` and `http://localhost:8000`).
+  - `frontend/package.json`, `frontend/.gcloudignore`: Added `"engines": { "node": "22.x" }` and `.gcloudignore` for Cloud Run Buildpacks deploys.
+  - `tests/test_gliner_ner.py`: Added `test_lifespan_health_and_cors_env` covering single startup load, default GLiNER upload routing, PyTorch/ONNX switching, `/health` & `/api/health`, and `ALLOWED_ORIGINS` CORS preflight.
+  - `.gitignore`: Excluded `backend/certs/`, `backend/gcloud_logs.txt`, and `.vscode/`.
+- **Verification:**
+  - `tests/test_gliner_ner.py`: passed (`ALL GLINER UNIT TESTS PASSED!`).
+  - `tests/test_summarize_endpoint.py` (with GLiNER default, `HF_HUB_OFFLINE=1`): passed (`ALL SUMMARIZE TESTS PASSED!`).
+  - Offline host smoke test (`HF_HUB_OFFLINE=1`, default `onnx-community/gliner_medium-v2.1`): `/health` returned `{"status":"ok"}` and upload returned expected entities in 0.08s after startup load.
+  - `npm --prefix frontend run lint` and `tsc --noEmit`: passed (0 errors, 0 warnings).
+  - Live Cloud Run verification (`europe-west2`):
+    - `legal-backend-00009-9l9` (`2 vCPU / 4 GiB`, peak startup ~2,187 MiB): `/health` → `{"status":"ok"}`, `/api/health` → `200 healthy`, CORS preflight matched `https://legal-frontend-949210101529.europe-west2.run.app`.
+    - `legal-frontend-00001-tj5` (`1 vCPU / 512 MiB`): `GET /` → `200`; browser upload → detection → demo summary test passed.
+
+---
+
 ## [2026-12-25] - Optional GLiNER NER backend (`DETECTOR_MODE=gliner`) with packing, dedupe, and noise filtering (Amaan)
 - **Decision:** Added GLiNER (`onnx-community/gliner_medium-v2.1` via ONNX Runtime FP32 by default) as an opt-in `DETECTOR_MODE=gliner` NER stage inside `DetectionEngine`, keeping all existing deterministic regexes, public-span suppression, deceased exclusion, clustering, placeholder allocation, and outbound guard unchanged. Heavy dependencies live in `backend/requirements-gliner.txt` so `backend/requirements.txt` and Render's 512 MB free tier remain unaffected.
 - **Reason:** Local benchmarking against fresh unseen legal documents (informal lowercase notes, non-Western names, messy forms, tech distractors, special-category data) showed GLiNER significantly outperforms `spaCy en_core_web_sm` raw NER (73.5% vs 55.9% recall and 4 vs 11 over-masks on `detection_cases.py`), while running orders of magnitude faster than CPU-hosted Qwen 2.5 7B. Packing, deduplication, and whitespace collapsing cut 26-page `Kabab-Ji.pdf` GLiNER inference from ~4.5 min down to ~65s on CPU (with 0/538 offset mismatches).
