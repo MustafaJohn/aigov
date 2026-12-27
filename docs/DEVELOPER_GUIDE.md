@@ -69,7 +69,6 @@ LegalTech/
 │   │   ├── IntakeScreen.tsx      # Upload dropzone, synthetic sample loader & privacy steps
 │   │   ├── TopBar.tsx            # Breadcrumbs, export & reset actions
 │   │   ├── Sidebar.tsx           # Collapsible navigation, active document & notes list
-│   │   ├── CustodyRail.tsx       # Workflow step indicator (available component)
 │   │   ├── DocumentHeader.tsx    # Document title, status & view tabs
 │   │   ├── GateBanner.tsx        # READY_WITH_WARNINGS / BLOCKED notices & acknowledgement
 │   │   ├── SideBySideReview.tsx  # Review studio, uncertain gate, custom categories & overrides

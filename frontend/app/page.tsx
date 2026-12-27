@@ -18,7 +18,7 @@ import { CustomAnnotationCategory, DocumentIR, DetectedEntity, GDPRCategory, Leg
 import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory } from '../lib/restore';
 import { detectPracticeArea } from '../lib/prompts';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 const DEFAULT_NOTES: LegalNote[] = [
   {
