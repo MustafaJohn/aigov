@@ -1,6 +1,6 @@
 import { Block, DetectedEntity, GDPRCategory, LegalNote } from './types';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 export const GDPR_CATEGORY_META: Record<
   GDPRCategory,
@@ -223,6 +223,32 @@ export function downloadTextFile(content: string, filename: string) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Shared CSV export for detected entities so every export entry point uses identical columns.
+ */
+export function buildEntitiesCSV(entities: DetectedEntity[]): string {
+  const headers = ['Entity ID', 'Original Text', 'Type', 'Data Category', 'Placeholder', 'Status', 'Origin'];
+  const rows = entities.map((e) => [
+    e.id,
+    `"${e.text.replace(/"/g, '""')}"`,
+    e.type,
+    GDPR_CATEGORY_META[getEntityGDPRCategory(e)].shortLabel,
+    e.placeholder,
+    e.is_active ? 'Masked' : 'Unmasked',
+    e.is_manual ? 'Manual' : 'Auto',
+  ]);
+  return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+}
+
+/**
+ * Shared Markdown compiler for case notes.
+ */
+export function buildNotesMarkdown(notes: LegalNote[]): string {
+  return notes
+    .map((n) => `# ${n.title} (${n.category || 'General'})\n*${n.created_at}*\n\n${n.content}\n\n---\n`)
+    .join('\n');
 }
 
 /**

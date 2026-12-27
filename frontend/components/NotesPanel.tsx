@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, FileText, Plus, Trash2 } from 'lucide-react';
 import { LegalNote } from '../lib/types';
-import { downloadTextFile } from '../lib/restore';
+import { buildNotesMarkdown, downloadTextFile } from '../lib/restore';
 import { Button, cx, Field, IconButton, inputClass } from './ui';
 
 interface NotesPanelProps {
@@ -52,10 +52,7 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
 
   const handleDownloadAllNotes = () => {
     if (notes.length === 0) return;
-    const compiled = notes
-      .map((n) => `# ${n.title} [${n.category || 'General'}]\n*Created: ${n.created_at}*\n\n${n.content}\n\n---\n`)
-      .join('\n');
-    downloadTextFile(compiled, `matter-case-notes-${Date.now()}.md`);
+    downloadTextFile(buildNotesMarkdown(notes), `matter-case-notes-${Date.now()}.md`);
   };
 
   const handleCopyNote = (text: string) => {
@@ -77,11 +74,9 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
       {/* List */}
       <div className="flex shrink-0 flex-col border-b border-line bg-vellum md:w-72 md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-          <h2 className="text-[15px] font-semibold text-ink">
-            Notes <span className="font-normal text-muted">({notes.length})</span>
-          </h2>
+          <h2 className="text-sm font-semibold text-ink">Notes</h2>
           <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setIsCreating(true)}>
-            New
+            New note
           </Button>
         </div>
         <ul className="max-h-64 flex-1 space-y-0.5 overflow-y-auto p-2 md:max-h-none" aria-label="Notes">
@@ -108,10 +103,9 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
                     )}
                   >
                     <span className="block truncate text-sm font-medium text-ink">{n.title || 'Untitled note'}</span>
-                    <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                    <span className="mt-0.5 flex items-center justify-between gap-2 text-xs text-muted">
                       <span>{n.category || 'General'}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">{n.created_at}</span>
+                      <span className="truncate tabular-nums">{n.created_at}</span>
                     </span>
                   </button>
                 </li>
@@ -200,10 +194,7 @@ export const NotesPanel: React.FC<NotesPanelProps> = ({
                     </option>
                   ))}
                 </select>
-                <span>Created {activeNote.created_at}</span>
-                <span className="flex items-center gap-1 text-seal-strong">
-                  <Check aria-hidden="true" className="h-3 w-3" /> Saved in this browser
-                </span>
+                <span className="tabular-nums">{activeNote.created_at}</span>
               </div>
               <div className="flex items-center">
                 <IconButton label="Copy note" onClick={() => handleCopyNote(activeNote.content)}>

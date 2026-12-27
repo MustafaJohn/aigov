@@ -43,18 +43,18 @@ export const IntakeScreen: React.FC<IntakeScreenProps> = ({ onFileUpload, onSynt
   };
 
   return (
-    <div className="mx-auto grid max-w-5xl gap-8 py-4 lg:py-10 xl:grid-cols-[1fr_340px] xl:gap-12">
-      <div className="space-y-6">
-        <div className="space-y-3">
-          <h1 className="font-serif text-3xl font-semibold leading-tight text-balance text-ink sm:text-[2.5rem]">
-            Use AI on a client document without the client&rsquo;s details leaving the firm.
+    <div className="mx-auto grid max-w-5xl gap-8 py-2 lg:py-8 xl:grid-cols-[1fr_320px] xl:gap-12">
+      <div className="space-y-5">
+        <div className="space-y-2.5">
+          <h1 className="font-serif text-[1.75rem] font-semibold leading-tight text-balance text-ink sm:text-[2.25rem]">
+            Use AI on client documents privately.
           </h1>
-          <p className="max-w-[60ch] text-base text-muted">
-            Upload a document. We find the personal data, swap it for placeholders like{' '}
+          <p className="max-w-[58ch] text-[15px] leading-relaxed text-muted">
+            Personal details are replaced with placeholders such as{' '}
             <span className="rounded-sm border border-seal-line bg-seal-tint px-1 font-mono text-[0.85em] text-seal-strong">
               [PERSON 1]
-            </span>
-            , and only that masked copy is ever sent to an AI model. Names come back in your browser.
+            </span>{' '}
+            before anything is sent to an AI provider. Names are restored in your browser.
           </p>
         </div>
 
@@ -65,7 +65,7 @@ export const IntakeScreen: React.FC<IntakeScreenProps> = ({ onFileUpload, onSynt
             onDragOver={handleDrag}
             onDrop={handleDrop}
             className={cx(
-              'relative rounded-lg border-2 border-dashed bg-surface px-6 py-10 text-center transition-colors',
+              'relative rounded-lg border-2 border-dashed bg-surface px-6 py-9 text-center transition-colors',
               dragActive
                 ? 'border-brand bg-brand-tint'
                 : selectedFile
@@ -83,30 +83,30 @@ export const IntakeScreen: React.FC<IntakeScreenProps> = ({ onFileUpload, onSynt
               aria-describedby="file-upload-hint"
             />
             {selectedFile ? (
-              <div className="flex flex-col items-center gap-3">
-                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-seal-tint text-seal">
-                  <FileText aria-hidden="true" className="h-6 w-6" />
+              <div className="flex flex-col items-center gap-2.5">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-seal-tint text-seal">
+                  <FileText aria-hidden="true" className="h-5 w-5" />
                 </span>
                 <div>
                   <p className="font-medium text-ink">{selectedFile.name}</p>
-                  <p className="text-sm text-muted">{(selectedFile.size / 1024).toFixed(1)} KB, ready to scan</p>
+                  <p className="text-sm tabular-nums text-muted">{(selectedFile.size / 1024).toFixed(1)} KB</p>
                 </div>
                 <label htmlFor="file-upload" className="text-sm font-medium text-brand underline-offset-2 hover:underline cursor-pointer">
-                  Choose a different file
+                  Choose another file
                 </label>
               </div>
             ) : (
-              <label htmlFor="file-upload" className="flex cursor-pointer flex-col items-center gap-3">
-                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-tint text-brand">
-                  <FileUp aria-hidden="true" className="h-6 w-6" />
+              <label htmlFor="file-upload" className="flex cursor-pointer flex-col items-center gap-2.5">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-tint text-brand">
+                  <FileUp aria-hidden="true" className="h-5 w-5" />
                 </span>
                 <span className="font-medium text-ink">
                   Drop a document here, or <span className="text-brand underline underline-offset-2">browse</span>
                 </span>
               </label>
             )}
-            <p id="file-upload-hint" className="mt-3 text-sm text-muted">
-              Word, Excel, PDF or plain text, up to 25 MB. Scanned pages without text are blocked.
+            <p id="file-upload-hint" className="mt-2.5 text-sm text-muted">
+              DOCX, XLSX, PDF or TXT up to 25 MB. Image-only scans are blocked.
             </p>
           </div>
 
@@ -116,40 +116,37 @@ export const IntakeScreen: React.FC<IntakeScreenProps> = ({ onFileUpload, onSynt
               variant="primary"
               disabled={!selectedFile || isLoading}
               icon={isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : undefined}
-              className="sm:min-w-56"
+              className="sm:min-w-48"
             >
-              {isLoading ? 'Scanning for personal data…' : 'Scan document'}
+              {isLoading ? 'Scanning document…' : 'Scan document'}
               {!isLoading && <ArrowRight aria-hidden="true" className="h-4 w-4" />}
             </Button>
-            <p className="text-sm text-muted">
-              No real file to hand?{' '}
-              <button
-                type="button"
-                disabled={isLoading}
-                onClick={() => onSyntheticLoad(SYNTHETIC_LEGAL_DOC)}
-                className="font-medium text-brand underline underline-offset-2 hover:text-brand-hover disabled:text-faint cursor-pointer"
-              >
-                Load the synthetic sample memo
-              </button>
-            </p>
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => onSyntheticLoad(SYNTHETIC_LEGAL_DOC)}
+              className="text-left text-sm font-medium text-brand underline underline-offset-2 hover:text-brand-hover disabled:text-faint cursor-pointer"
+            >
+              Try the sample memo
+            </button>
           </div>
         </form>
       </div>
 
-      {/* What happens to the document */}
-      <aside aria-labelledby="custody-heading" className="h-fit rounded-lg border border-line bg-surface p-5 shadow-raise">
-        <h2 id="custody-heading" className="text-[15px] font-semibold text-ink">
-          What happens to your document
+      {/* How it works */}
+      <aside aria-labelledby="custody-heading" className="h-fit border-t border-line pt-6 xl:border-l xl:border-t-0 xl:pl-8 xl:pt-1">
+        <h2 id="custody-heading" className="text-sm font-semibold text-ink">
+          How your document is protected
         </h2>
         <ol className="mt-4 space-y-4 text-sm">
-          <Step icon={<ScanSearch />} title="Scanned by the gateway server">
-            Personal data under UK GDPR is detected. The file is not stored after the scan.
+          <Step icon={<ScanSearch />} title="Scanned for personal data">
+            Identifies names, addresses, references and financial details. Files are not stored after scanning.
           </Step>
-          <Step icon={<Lock />} title="You confirm what is masked">
-            Review every detection, add anything missed, and check the protected copy.
+          <Step icon={<Lock />} title="Reviewed before sharing">
+            Check detections, add anything missed, and inspect the masked copy.
           </Step>
-          <Step icon={<ShieldCheck />} title="Checked again before it leaves" tone="seal">
-            The outbound guard re-scans the masked text and blocks the request if anything looks personal.
+          <Step icon={<ShieldCheck />} title="Checked on every AI request" tone="seal">
+            Blocks outbound requests if personal data remains in the masked text.
           </Step>
         </ol>
       </aside>
@@ -178,9 +175,9 @@ function Step({
       >
         {React.cloneElement(icon, { className: 'h-4 w-4', 'aria-hidden': true } as React.Attributes & { className: string })}
       </span>
-      <div>
+      <div className="space-y-0.5">
         <p className="font-medium text-ink">{title}</p>
-        <p className="text-muted">{children}</p>
+        <p className="text-muted leading-snug">{children}</p>
       </div>
     </li>
   );

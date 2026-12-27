@@ -12,16 +12,13 @@ import {
   NotebookPen,
   RotateCcw,
   Send,
-  ShieldCheck,
-  Sparkles,
-  Undo2,
 } from 'lucide-react';
 import { Block, DetectedEntity, LegalNote, PracticeArea, PromptCategory, AIChatMessage, AITier, AIOptionInfo, AIOptionsResponse } from '../lib/types';
 import { compileProtectedDocument, downloadTextFile, restoreProtectedText } from '../lib/restore';
 import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
-import { Badge, Button, cx, IconButton, inputClass, ProtectedText, Segmented } from './ui';
+import { Button, cx, IconButton, inputClass, ProtectedText, Segmented } from './ui';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 /** Message ids are created in event handlers, never during render. */
 const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;
@@ -199,27 +196,18 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
   return (
     <div className="space-y-4">
       {/* Provider choice */}
-      <fieldset className="rounded-lg border border-line bg-surface p-4 shadow-raise">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <legend className="text-[15px] font-semibold text-ink">Choose where the masked text goes</legend>
-            <p className="mt-0.5 text-[13px] text-muted">
-              Every provider receives placeholders only. Names are put back in this browser after the answer arrives.
-            </p>
-          </div>
-          <Badge tone="seal" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
-            Masked text only
-          </Badge>
-        </div>
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <fieldset className="rounded-lg border border-line bg-surface px-4 py-3 shadow-raise">
+        <legend className="float-left text-sm font-semibold text-ink">Provider</legend>
+        <div className="clear-both mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {aiOptions.map((opt) => {
             const isSelected = selectedOption?.backend_name === opt.backend_name;
             const disabled = !opt.enabled || !allowSelection;
             return (
               <label
                 key={opt.backend_name}
+                title={opt.status_note || opt.privacy_label}
                 className={cx(
-                  'relative flex flex-col gap-1 rounded-md border p-3 transition-colors',
+                  'relative flex items-center justify-between gap-2 rounded-md border px-3 py-2 transition-colors',
                   disabled
                     ? 'cursor-not-allowed border-line bg-vellum'
                     : isSelected
@@ -236,28 +224,30 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                   onChange={() => setSelectedBackend(opt.backend_name)}
                   className="sr-only"
                 />
-                <span className="flex items-center justify-between gap-2">
-                  <span className={cx('text-sm font-semibold', disabled ? 'text-muted' : 'text-ink')}>{opt.label}</span>
-                  {!opt.enabled ? (
-                    <Badge icon={<Lock className="h-3 w-3" />}>Not set up</Badge>
-                  ) : isSelected ? (
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-brand">
-                      <Check aria-hidden="true" className="h-2.5 w-2.5 text-white" strokeWidth={3} />
-                    </span>
-                  ) : (
-                    <span aria-hidden="true" className="h-4 w-4 rounded-full border border-line-strong" />
-                  )}
+                <span className="min-w-0">
+                  <span className={cx('block truncate text-sm font-medium', disabled ? 'text-muted' : 'text-ink')}>
+                    {opt.label}
+                  </span>
+                  <span className="block truncate text-xs text-muted">
+                    {opt.enabled ? opt.region : 'Unavailable'}
+                  </span>
                 </span>
-                <span className="text-xs text-muted">{opt.privacy_label}</span>
-                {!opt.enabled && opt.status_note && <span className="text-xs text-faint">{opt.status_note}</span>}
+                {!opt.enabled ? (
+                  <Lock aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-faint" />
+                ) : isSelected ? (
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand">
+                    <Check aria-hidden="true" className="h-2.5 w-2.5 text-white" strokeWidth={3} />
+                  </span>
+                ) : (
+                  <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-full border border-line-strong" />
+                )}
               </label>
             );
           })}
         </div>
         {!hasEnabledProvider && (
-          <p className="mt-3 rounded-md border border-caution-line bg-caution-tint px-3 py-2 text-[13px] text-ink">
-            No AI provider is switched on yet. An administrator can enable one by adding <code className="font-mono text-xs">OPENAI_API_KEY</code>{' '}
-            or <code className="font-mono text-xs">GEMINI_API_KEY</code> to <code className="font-mono text-xs">backend/.env</code>.
+          <p className="mt-2.5 text-xs text-caution">
+            No AI provider is configured. Ask an administrator to connect a provider.
           </p>
         )}
       </fieldset>
@@ -292,8 +282,8 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
         <div className={cx('space-y-4', showRedactedDoc && 'lg:col-span-7')}>
           <form onSubmit={handleCustomSubmit} className="space-y-3 rounded-lg border border-line bg-surface p-4 shadow-raise" aria-busy={busy}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="ai-question" className="text-[15px] font-semibold text-ink">
-                Ask about this document
+              <label htmlFor="ai-question" className="text-sm font-semibold text-ink">
+                Question
               </label>
               <div className="flex items-center gap-1">
                 <Button
@@ -303,7 +293,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                   onClick={() => setShowRedactedDoc(!showRedactedDoc)}
                   aria-pressed={showRedactedDoc}
                 >
-                  {showRedactedDoc ? 'Hide masked text' : 'Show masked text'}
+                  {showRedactedDoc ? 'Hide document' : 'Show document'}
                 </Button>
                 {chatHistory.length > 0 && (
                   <Button size="sm" variant="ghost" icon={<RotateCcw className="h-4 w-4" />} onClick={() => setChatHistory([])}>
@@ -312,66 +302,6 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                 )}
               </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line py-3">
-              <label className="flex items-center gap-2 text-sm text-muted">
-                <span>Practice area</span>
-                <select
-                  value={practiceArea}
-                  onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
-                  className={cx(inputClass, 'h-8 w-auto py-0 text-sm text-ink')}
-                >
-                  {PRACTICE_AREAS.map((area) => (
-                    <option key={area.id} value={area.id}>
-                      {area.label}
-                      {area.id === detectedPracticeArea && area.id !== 'general' ? ' (detected)' : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Segmented<'All' | PromptCategory>
-                label="Task type"
-                size="xs"
-                value={selectedCategory}
-                onChange={setSelectedCategory}
-                options={(['All', ...PROMPT_CATEGORIES] as const).map((c) => ({ value: c, label: c === 'Document Understanding' ? 'Understanding' : c === 'Drafting Assistance' ? 'Drafting' : c }))}
-              />
-            </div>
-
-            <ul className={cx('grid grid-cols-1 gap-2 sm:grid-cols-2', !showRedactedDoc && 'xl:grid-cols-3')} aria-label="Task presets">
-              {visiblePresets.map((item) => {
-                const isPreviewed = customPrompt === item.prompt;
-                const isContextual = item.source === 'contextual';
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      disabled={!hasEnabledProvider || busy}
-                      aria-pressed={isPreviewed}
-                      onClick={() => {
-                        setCustomPrompt(item.prompt);
-                        setSelectedPresetTitle(item.title);
-                        promptInputRef.current?.focus();
-                      }}
-                      className={cx(
-                        'h-full w-full rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                        isPreviewed
-                          ? 'border-brand bg-brand-tint ring-1 ring-brand'
-                          : 'border-line bg-surface hover:border-line-strong hover:bg-vellum'
-                      )}
-                    >
-                      <span className="flex items-start justify-between gap-2">
-                        <span className="flex min-w-0 items-start gap-1.5">
-                          <Sparkles aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
-                          <span className="line-clamp-2 text-sm font-medium leading-snug text-ink">{item.title}</span>
-                        </span>
-                        {isContextual && <Badge tone="brand">Suggested</Badge>}
-                      </span>
-                      <span className="mt-0.5 line-clamp-2 block text-xs text-muted">{item.description}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
 
             <textarea
               id="ai-question"
@@ -392,26 +322,82 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
               aria-describedby="ai-question-hint"
               placeholder={
                 hasEnabledProvider
-                  ? 'Choose a task above to read and edit its prompt here, or type your own question about [PERSON 1], [ORG 1]…'
-                  : 'Switch on an AI provider to ask questions'
+                  ? 'Ask about [PERSON 1], [ORG 1] or pick a preset below…'
+                  : 'Connect an AI provider to ask questions'
               }
               className={cx(inputClass, 'w-full resize-y py-2 leading-relaxed')}
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p id="ai-question-hint" className="text-xs text-muted">
-                Refer to people by their placeholder. Enter sends; Shift + Enter adds a line.
+                Use placeholders for people and organisations.
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={!customPrompt.trim() || !canSend}
-                  icon={busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={!customPrompt.trim() || !canSend}
+                icon={busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                className="h-9 px-3.5"
+              >
+                {busy ? 'Sending' : 'Send'}
+              </Button>
+            </div>
+
+            <div className="space-y-2.5 border-t border-line pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <select
+                  aria-label="Practice area"
+                  value={practiceArea}
+                  onChange={(e) => onPracticeAreaChange?.(e.target.value as PracticeArea)}
+                  className={cx(inputClass, 'h-8 w-auto py-0 text-xs text-ink')}
                 >
-                  {busy ? 'Sending' : 'Send'}
-                </Button>
+                  {PRACTICE_AREAS.map((area) => (
+                    <option key={area.id} value={area.id}>
+                      {area.label}
+                      {area.id === detectedPracticeArea && area.id !== 'general' ? ' (detected)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <Segmented<'All' | PromptCategory>
+                  label="Task type"
+                  size="xs"
+                  value={selectedCategory}
+                  onChange={setSelectedCategory}
+                  options={(['All', ...PROMPT_CATEGORIES] as const).map((c) => ({
+                    value: c,
+                    label: c === 'Document Understanding' ? 'Summary' : c === 'Drafting Assistance' ? 'Drafting' : c,
+                  }))}
+                />
               </div>
+
+              <ul className={cx('grid grid-cols-1 gap-2 sm:grid-cols-2', !showRedactedDoc && 'xl:grid-cols-3')} aria-label="Task presets">
+                {visiblePresets.map((item) => {
+                  const isPreviewed = customPrompt === item.prompt;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        disabled={!hasEnabledProvider || busy}
+                        aria-pressed={isPreviewed}
+                        onClick={() => {
+                          setCustomPrompt(item.prompt);
+                          setSelectedPresetTitle(item.title);
+                          promptInputRef.current?.focus();
+                        }}
+                        className={cx(
+                          'h-full w-full rounded-md border px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+                          isPreviewed
+                            ? 'border-brand bg-brand-tint shadow-[inset_0_0_0_1px_var(--color-brand)]'
+                            : 'border-line bg-surface hover:border-line-strong hover:bg-vellum'
+                        )}
+                      >
+                        <span className="block truncate text-sm font-medium text-ink">{item.title}</span>
+                        <span className="mt-0.5 line-clamp-1 block text-xs text-muted">{item.description}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           </form>
 
@@ -426,15 +412,7 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
             </div>
           )}
 
-          {chatHistory.length === 0 && !busy ? (
-            <div className="rounded-lg border border-dashed border-line-strong px-6 py-10 text-center">
-              <p className="font-medium text-ink">No questions yet</p>
-              <p className="mx-auto mt-1 max-w-[46ch] text-sm text-muted">
-                Choose a task preset or ask your own question. The answer comes back
-                with placeholders, and names are restored here in your browser.
-              </p>
-            </div>
-          ) : (
+          {chatHistory.length === 0 && !busy ? null : (
             <ol className="space-y-3" aria-label="Conversation">
               {chatHistory.map((msg) => (
                 <li
@@ -505,12 +483,12 @@ export const AILegalStudio: React.FC<AILegalStudioProps> = ({
                           )}
 
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                              <Badge tone="seal" icon={<Undo2 className="h-3 w-3" />}>
-                                {restoreRes.restoredCount} of {restoreRes.totalPlaceholders} names restored in your browser
-                              </Badge>
-                              {msg.display_location && <span>via {msg.display_location}</span>}
-                            </div>
+                            <p className="text-xs text-muted">
+                              <span className="tabular-nums text-seal-strong">
+                                {restoreRes.restoredCount} of {restoreRes.totalPlaceholders} restored
+                              </span>
+                              {msg.display_location && <span className="ml-2">{msg.display_location}</span>}
+                            </p>
                             <Segmented
                               size="xs"
                               label="Answer view"

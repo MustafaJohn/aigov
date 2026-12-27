@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Download, FilePlus2, PanelLeft, Save } from 'lucide-react';
+import { Download, FilePlus2, MessageSquareText, PanelLeft } from 'lucide-react';
 import { Button, IconButton } from './ui';
 
 interface TopBarProps {
@@ -12,7 +12,6 @@ interface TopBarProps {
   onOpenAICopilot?: () => void;
   isCopilotOpen?: boolean;
   onOpenExportModal: () => void;
-  onSaveDocument?: () => void;
   onNewIntake: () => void;
   hasDocument: boolean;
 }
@@ -31,11 +30,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleSidebar,
   documentName,
   activeView,
+  onOpenAICopilot,
+  isCopilotOpen = false,
   onOpenExportModal,
-  onSaveDocument,
   onNewIntake,
   hasDocument,
 }) => {
+  const showQuickAsk = hasDocument && activeView !== 'ai' && Boolean(onOpenAICopilot);
+
   return (
     <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface px-3 sm:px-5">
       <div className="flex min-w-0 items-center gap-2">
@@ -67,36 +69,43 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {hasDocument && (
-          <>
-            {onSaveDocument && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Save className="h-4 w-4" />}
-                onClick={onSaveDocument}
-                title="Download the protected copy"
-                className="max-md:hidden"
-              >
-                Save protected copy
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Download className="h-4 w-4" />}
-              onClick={onOpenExportModal}
-              aria-haspopup="dialog"
-            >
-              <span className="hidden sm:inline">Export</span>
-              <span className="sr-only sm:hidden">Export</span>
-            </Button>
-          </>
+        {showQuickAsk && (
+          <Button
+            size="sm"
+            variant={isCopilotOpen ? 'secondary' : 'ghost'}
+            icon={<MessageSquareText className="h-4 w-4" />}
+            onClick={onOpenAICopilot}
+            aria-pressed={isCopilotOpen}
+            aria-controls="ai-drawer"
+          >
+            <span className="hidden sm:inline">Quick ask</span>
+            <span className="sr-only sm:hidden">Quick ask</span>
+          </Button>
         )}
-        <Button size="sm" variant="ghost" icon={<FilePlus2 className="h-4 w-4" />} onClick={onNewIntake} title="Close this document and upload another">
-          <span className="hidden lg:inline">New document</span>
-          <span className="sr-only lg:hidden">New document</span>
-        </Button>
+        {hasDocument && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Download className="h-4 w-4" />}
+            onClick={onOpenExportModal}
+            aria-haspopup="dialog"
+          >
+            <span className="hidden sm:inline">Export</span>
+            <span className="sr-only sm:hidden">Export</span>
+          </Button>
+        )}
+        {activeView !== 'intake' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<FilePlus2 className="h-4 w-4" />}
+            onClick={onNewIntake}
+            title="Close this document and upload another"
+          >
+            <span className="hidden lg:inline">New document</span>
+            <span className="sr-only lg:hidden">New document</span>
+          </Button>
+        )}
       </div>
     </header>
   );

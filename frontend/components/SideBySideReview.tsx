@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowRight, Check, Eye, Filter, NotebookPen, Plus, Save, Search, ShieldAlert, Trash2, X } from 'lucide-react';
+import { ArrowRight, Check, NotebookPen, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Block, CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
-import { compileProtectedDocument, downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
+import { GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
 import { Badge, Button, cx, Dialog, Field, GDPR_FILTER_OPTIONS, GdprBadge, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
 
 /** Tallest the selection popover gets (all types, a new-category form and the note field). */
@@ -35,7 +35,6 @@ interface SideBySideReviewProps {
   onUnresolvedUncertainChange?: (count: number) => void;
   resolvedUncertainKeys?: Set<string>;
   onResolveUncertainKey?: (key: string) => void;
-  onSaveDocument?: () => void;
   onAddQuickNote?: (title: string, content: string) => void;
 }
 
@@ -54,7 +53,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   onUnresolvedUncertainChange,
   resolvedUncertainKeys: externalResolvedKeys,
   onResolveUncertainKey,
-  onSaveDocument,
   onAddQuickNote,
 }) => {
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string>('ALL');
@@ -71,7 +69,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   const [showQuickNoteModal, setShowQuickNoteModal] = useState<boolean>(false);
   const [quickNoteTitle, setQuickNoteTitle] = useState<string>('');
   const [quickNoteText, setQuickNoteText] = useState<string>('');
-  const [noteSavedToast, setNoteSavedToast] = useState<boolean>(false);
 
   const displayBlocks = blocks.filter((b) => {
     if (b.visibility === 'visible') return true;
@@ -199,11 +196,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         </div>
       </div>
     );
-  };
-
-  const handleDownloadRedacted = () => {
-    const text = compileProtectedDocument(blocks, entities, includeHidden);
-    downloadTextFile(text, 'redacted-document.txt');
   };
 
   // Deliverable 5: Deduplicate entities by unique canonical value and track uncertain items
@@ -391,36 +383,33 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
   const blocked = unresolvedUncertainCount > 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Action bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted" aria-live="polite">
-          <strong className="font-semibold text-ink tabular-nums">{activeEntitiesCount}</strong> of{' '}
-          <span className="tabular-nums">{entities.length}</span> detected items will be masked
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted" aria-live="polite">
+          <span>
+            <strong className="font-semibold text-ink tabular-nums">{activeEntitiesCount}</strong> of{' '}
+            <span className="tabular-nums">{entities.length}</span> masked
+          </span>
           {blocked && (
-            <>
-              {' '}
-              ·{' '}
-              <strong className="font-semibold text-caution">
-                {unresolvedUncertainCount} uncertain item{unresolvedUncertainCount === 1 ? '' : 's'} to decide
-              </strong>
-            </>
+            <strong className="font-medium text-caution">
+              {unresolvedUncertainCount} uncertain item{unresolvedUncertainCount === 1 ? '' : 's'} to decide
+            </strong>
           )}
-        </p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           {onAddQuickNote && (
             <Button size="sm" variant="ghost" icon={<NotebookPen className="h-4 w-4" />} onClick={() => setShowQuickNoteModal(true)}>
               Add note
             </Button>
           )}
-          <Button size="sm" variant="ghost" icon={<Save className="h-4 w-4" />} onClick={onSaveDocument || handleDownloadRedacted}>
-            Save protected copy
-          </Button>
           <Button
+            size="sm"
             variant="primary"
             onClick={proceed}
             disabled={blocked}
             aria-describedby={blocked ? 'review-blocked-reason' : undefined}
+            className="h-9 px-3.5"
           >
             Check protected copy
             <ArrowRight aria-hidden="true" className="h-4 w-4" />
@@ -433,56 +422,47 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         </div>
       </div>
 
-      {noteSavedToast && (
-        <p role="status" className="rounded-md border border-seal-line bg-seal-tint px-3 py-2 text-sm text-seal-strong">
-          Note saved to case notes.
-        </p>
-      )}
-
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Document canvas */}
         <section
           aria-labelledby="canvas-heading"
-          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-8 lg:h-[calc(100dvh-250px)] lg:min-h-[560px]"
+          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-7 xl:col-span-8 lg:h-[calc(100dvh-215px)] lg:min-h-[500px]"
         >
-          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-2.5">
-            <h2 id="canvas-heading" className="text-[15px] font-semibold text-ink">
-              Original document
-              <span className="ml-2 text-xs font-normal text-muted">stays inside the firm</span>
-            </h2>
-            <ul aria-label="Highlight key" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+          <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-line px-4 py-2.5">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h2 id="canvas-heading" className="text-sm font-semibold text-ink">
+                Original document
+              </h2>
+              <span className="text-xs text-muted">Select text to mask or click a highlight to toggle</span>
+            </div>
+            <ul aria-label="Highlight key" className="flex items-center gap-3 text-xs text-muted whitespace-nowrap">
               <li className="flex items-center gap-1.5">
-                <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-exposed-tint shadow-[inset_0_-2px_0_var(--color-exposed-line)]" />
-                Detected, masked
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[2px] bg-exposed-tint shadow-[inset_0_-2px_0_var(--color-exposed-line)]" />
+                Detected
               </li>
               <li className="flex items-center gap-1.5">
-                <span aria-hidden="true" className="h-3 w-3 rounded-[3px] bg-manual-tint shadow-[inset_0_-2px_0_var(--color-manual-line)]" />
-                Added by you
+                <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[2px] bg-manual-tint shadow-[inset_0_-2px_0_var(--color-manual-line)]" />
+                Manual
               </li>
               <li className="flex items-center gap-1.5">
-                <span aria-hidden="true" className="h-0 w-3 border-b-2 border-dashed border-caution" />
-                Not masked
+                <span aria-hidden="true" className="h-0 w-2.5 border-b-2 border-dashed border-caution" />
+                Unmasked
               </li>
             </ul>
           </header>
 
-          <div className="flex items-center gap-2 border-b border-line bg-vellum px-4 py-2 text-xs text-muted">
-            <Eye aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span>Select any text to mask it. Click a highlight to mask or unmask it.</span>
-          </div>
-
-          <div onMouseUp={handleMouseUp} className="flex-1 overflow-y-auto bg-vellum px-3 py-4 sm:px-6 sm:py-6 select-text">
-            <article className="mx-auto max-w-[68ch] rounded-md border border-line bg-surface px-5 py-6 shadow-raise sm:px-10 sm:py-10">
+          <div onMouseUp={handleMouseUp} className="flex-1 overflow-y-auto bg-surface px-5 py-6 sm:px-9 sm:py-8 select-text">
+            <article className="mx-auto max-w-[68ch]">
               {displayBlocks.map((block) => (
                 <div
                   key={block.id}
                   data-block-id={block.id}
-                  className="mb-4 whitespace-pre-wrap font-serif text-[16.5px] leading-[1.75] text-ink last:mb-0"
+                  className="mb-4 whitespace-pre-wrap font-serif text-[16px] leading-[1.75] text-ink last:mb-0"
                 >
                   {block.visibility !== 'visible' && (
                     <span className="mb-1 block">
                       <Badge tone="caution">
-                        Hidden {block.type.toLowerCase()} ({block.visibility})
+                        {block.visibility === 'metadata' ? 'Document metadata' : 'Hidden content'}
                       </Badge>
                     </span>
                   )}
@@ -496,13 +476,13 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
         {/* Inspector */}
         <section
           aria-labelledby="inspector-heading"
-          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-4 lg:h-[calc(100dvh-250px)] lg:min-h-[560px]"
+          className="flex flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-raise lg:col-span-5 xl:col-span-4 lg:h-[calc(100dvh-215px)] lg:min-h-[500px]"
         >
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-            <h2 id="inspector-heading" className="text-[15px] font-semibold text-ink">
+            <h2 id="inspector-heading" className="text-sm font-semibold text-ink">
               Detected items
             </h2>
-            <Badge tone="seal">{activeEntitiesCount} masked</Badge>
+            <span className="text-xs tabular-nums text-muted">{entityGroups.length} unique</span>
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -538,39 +518,38 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
             )}
 
             {/* Filter */}
-            <div className="flex flex-wrap gap-1.5 px-4 pt-3">
-              <select
-                aria-label="Show GDPR tier"
-                value={selectedGdprFilter}
-                onChange={(e) => setSelectedGdprFilter(e.target.value as 'ALL' | GDPRCategory)}
-                className={cx(inputClass, 'h-8 w-full text-[13px]')}
-              >
-                {GDPR_FILTER_OPTIONS.filter((o) => o.value === 'ALL' || gdprCounts[o.value] > 0).map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.value === 'ALL' ? `${o.label} (${entityGroups.length})` : `${o.label} (${gdprCounts[o.value]})`}
-                  </option>
-                ))}
-              </select>
-              <div className="relative min-w-[9rem] flex-1">
+            <div className="space-y-1.5 border-b border-line px-3.5 py-2.5">
+              <div className="relative">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
                 <input
                   type="search"
                   aria-label="Filter detected items"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter"
-                  className={cx(inputClass, 'w-full h-8 pl-8 text-[13px]')}
+                  placeholder="Search detected items"
+                  className={cx(inputClass, 'h-8 w-full pl-8 text-[13px]')}
                 />
               </div>
-              <div className="relative">
-                <Filter aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-faint" />
+              <div className="grid grid-cols-2 gap-1.5">
                 <select
-                  aria-label="Show type"
+                  aria-label="Filter by data category"
+                  value={selectedGdprFilter}
+                  onChange={(e) => setSelectedGdprFilter(e.target.value as 'ALL' | GDPRCategory)}
+                  className={cx(inputClass, 'h-8 min-w-0 px-2 text-xs')}
+                >
+                  {GDPR_FILTER_OPTIONS.filter((o) => o.value === 'ALL' || gdprCounts[o.value] > 0).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.value === 'ALL' ? 'All categories' : `${o.label} (${gdprCounts[o.value]})`}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Filter by type"
                   value={selectedTypeFilter}
                   onChange={(e) => setSelectedTypeFilter(e.target.value)}
-                  className={cx(inputClass, 'h-8 w-auto pl-8 text-[13px]')}
+                  className={cx(inputClass, 'h-8 min-w-0 px-2 text-xs')}
                 >
-                  <option value="ALL">All types ({entityGroups.length})</option>
+                  <option value="ALL">All types</option>
                   {entityTypes.map((t) => (
                     <option key={t} value={t}>
                       {typeLabel(t)}
@@ -581,16 +560,16 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
             </div>
 
             {/* Grouped items */}
-            <ul className="space-y-1 p-3" aria-label="Detected items">
+            <ul className="divide-y divide-line" aria-label="Detected items">
               {filteredGroups.length === 0 ? (
-                <li className="px-2 py-8 text-center text-sm text-muted">Nothing matches this filter.</li>
+                <li className="px-4 py-8 text-center text-sm text-muted">Nothing matches this filter.</li>
               ) : (
                 filteredGroups.map((grp) => (
                   <li
                     key={grp.key}
                     className={cx(
-                      'flex items-center gap-2.5 rounded-md border px-2.5 py-2',
-                      grp.isActive ? 'border-line bg-surface' : 'border-caution-line bg-caution-tint/60'
+                      'flex items-start gap-2.5 px-3.5 py-2.5 transition-colors',
+                      grp.isActive ? 'hover:bg-vellum/50' : 'bg-caution-tint/50'
                     )}
                   >
                     <button
@@ -600,7 +579,7 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                       aria-label={`Mask ${grp.text}`}
                       onClick={() => handleToggleGroup(grp)}
                       className={cx(
-                        'relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer',
+                        'relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer',
                         grp.isActive ? 'bg-seal' : 'bg-line-strong'
                       )}
                     >
@@ -614,22 +593,33 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                         {grp.isActive && <Check className="h-2.5 w-2.5 text-seal" strokeWidth={3} />}
                       </span>
                     </button>
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5">
-                        <span className={cx('truncate text-sm font-medium', grp.isActive ? 'text-ink' : 'text-caution')}>{grp.text}</span>
-                        {grp.count > 1 && <span className="shrink-0 text-xs tabular-nums text-muted">×{grp.count}</span>}
-                      </p>
-                      <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="flex min-w-0 items-center gap-1.5">
+                          <span className={cx('truncate text-sm font-medium', grp.isActive ? 'text-ink' : 'text-caution')} title={grp.text}>
+                            {grp.text}
+                          </span>
+                          {grp.count > 1 && <span className="shrink-0 text-xs tabular-nums text-muted">×{grp.count}</span>}
+                        </p>
+                        <IconButton
+                          label={`Remove ${grp.text} from the list`}
+                          onClick={() => grp.ids.forEach((id) => onRemoveEntity(id))}
+                          className="-mr-1 h-6 w-6 hover:bg-danger-tint hover:text-danger"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </IconButton>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
                         {onUpdateEntityCategory ? (
                           <select
-                            aria-label={`Change category for ${grp.text}`}
+                            aria-label={`Change type for ${grp.text}`}
                             value={grp.type}
                             onChange={(e) => {
                               const nextType = e.target.value;
                               const matched = customCategories.find((c) => c.typeKey === nextType);
                               onUpdateEntityCategory(grp.ids, nextType, matched?.gdprCategory);
                             }}
-                            className="h-6 max-w-[140px] rounded border border-line bg-surface px-1.5 text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
+                            className="h-6 max-w-[136px] rounded border border-line bg-surface px-1.5 text-xs text-ink focus:border-brand focus:outline-none cursor-pointer"
                           >
                             {!MANUAL_TYPES.some((t) => t.type === grp.type) &&
                               !customCategories.some((c) => c.typeKey === grp.type) && (
@@ -649,23 +639,16 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                         ) : (
                           <span>{typeLabel(grp.type)}</span>
                         )}
-                        {grp.isManual && <Badge tone="manual">Added by you</Badge>}
-                        {grp.isActive ? <Token>{grp.placeholder}</Token> : <span className="font-medium text-caution">sent as written</span>}
-                        <GdprBadge entity={{ type: grp.type, gdpr_category: grp.gdprCategory }} />
-                      </p>
+                        {grp.isActive ? <Token>{grp.placeholder}</Token> : <span className="font-medium text-caution">Unmasked</span>}
+                        <GdprBadge entity={{ type: grp.type, gdpr_category: grp.gdprCategory }} quietDefault />
+                        {grp.isManual && <Badge tone="manual">Manual</Badge>}
+                      </div>
                       {grp.annotation && (
-                        <p className="mt-0.5 truncate text-xs italic text-manual" title={grp.annotation}>
-                          Note: {grp.annotation}
+                        <p className="truncate text-xs text-manual" title={grp.annotation}>
+                          {grp.annotation}
                         </p>
                       )}
                     </div>
-                    <IconButton
-                      label={`Remove ${grp.text} from the list`}
-                      onClick={() => grp.ids.forEach((id) => onRemoveEntity(id))}
-                      className="h-7 w-7 hover:bg-danger-tint hover:text-danger"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </IconButton>
                   </li>
                 ))
               )}
@@ -751,8 +734,6 @@ export const SideBySideReview: React.FC<SideBySideReviewProps> = ({
                   setQuickNoteTitle('');
                   setQuickNoteText('');
                   setShowQuickNoteModal(false);
-                  setNoteSavedToast(true);
-                  setTimeout(() => setNoteSavedToast(false), 3000);
                 }
               }}
             >

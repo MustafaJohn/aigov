@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  output: "standalone",
+  serverExternalPackages: ["jszip", "xlsx", "docx", "pdf-lib", "unpdf"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

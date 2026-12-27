@@ -13,12 +13,12 @@ import { AICopilotDrawer } from '../components/AICopilotDrawer';
 import { EntityDatabaseTable } from '../components/EntityDatabaseTable';
 import { NotesPanel } from '../components/NotesPanel';
 import { ExportModal } from '../components/ExportModal';
-import { GateState } from '../components/CustodyRail';
+import { GateState } from '../components/ui';
 import { CustomAnnotationCategory, DocumentIR, DetectedEntity, GDPRCategory, LegalNote, PracticeArea } from '../lib/types';
 import { compileProtectedDocument, generateTypedPlaceholder, inferGDPRCategory } from '../lib/restore';
 import { detectPracticeArea } from '../lib/prompts';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 const DEFAULT_NOTES: LegalNote[] = [
   {
@@ -53,7 +53,6 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [currentProvider, setCurrentProvider] = useState<string>('demo');
   const [customCategories, setCustomCategories] = useState<CustomAnnotationCategory[]>([]);
 
   // Practice area: detected from the document; the lawyer can override it for this document only.
@@ -171,7 +170,7 @@ export default function Home() {
       setActiveView('review');
     } catch (caught: unknown) {
       const err = caught instanceof Error ? caught : new Error(String(caught));
-      setErrorMessage(`The document couldn't be scanned: ${err.message}. Check the gateway server is running at ${BACKEND_URL}, then try again.`);
+      setErrorMessage(`The document couldn't be scanned: ${err.message}. Please try again.`);
     } finally {
       setIsLoading(false);
     }
@@ -319,7 +318,6 @@ export default function Home() {
   ): Promise<{ summary: string; inbound_warnings: string[]; display_location?: string }> => {
     if (!docIR) throw new Error('No document loaded.');
     if (!gatePassed) throw new Error(gateReason || 'Complete the review before using AI.');
-    setCurrentProvider(backendName || tier);
     setIsLoading(true);
     const activeArea = practiceAreaOverrideForRequest ?? practiceArea;
 
@@ -388,12 +386,6 @@ export default function Home() {
     }
   };
 
-  // Open unified Export / Save Protected Copy modal (Word, PDF, TXT)
-  const handleSaveDocument = () => {
-    if (!docIR) return;
-    setIsExportModalOpen(true);
-  };
-
   // Quick In-Line Note Creation (without navigating away)
   const handleQuickAddNote = (title: string, content: string) => {
     handleAddNote({ title, content, category: 'General' });
@@ -416,19 +408,19 @@ export default function Home() {
   const VIEW_COPY: Record<string, { title: string; description: string }> = {
     review: {
       title: 'Review detections',
-      description: 'Check what the scan found. Everything highlighted is masked before the document can leave the firm.',
+      description: 'Confirm what is masked before sharing or asking AI.',
     },
     redacted_only: {
-      title: 'Check the protected copy',
-      description: 'Read the masked version end to end. This is the only text an AI provider will see.',
+      title: 'Protected copy',
+      description: 'Inspect the exact masked text sent to an AI provider.',
     },
     ai: {
       title: 'Ask AI',
-      description: 'Questions and answers use placeholders. Names are restored in this browser and nowhere else.',
+      description: 'Only masked text leaves this browser. Names are restored in answers locally.',
     },
     database: {
       title: 'Detected items',
-      description: 'Every item found or added, the placeholder it becomes, and whether it is masked.',
+      description: 'Manage every detected and manual mask for this document.',
     },
   };
 
@@ -448,7 +440,6 @@ export default function Home() {
         aiLocked={!gatePassed}
         documentName={docIR?.source.filename}
         notes={notes}
-        activeNoteId={activeNoteId}
         onSelectNote={(noteId) => {
           setActiveNoteId(noteId);
           navigate('notes');
@@ -457,13 +448,10 @@ export default function Home() {
           handleAddNote({ title: 'Untitled note', content: '', category: 'General' });
           navigate('notes');
         }}
-        onNewIntake={handleReset}
         isOpen={isSidebarOpen}
         isMobileOpen={isMobileNavOpen}
         onToggleOpen={toggleSidebar}
         entitiesCount={entities.length}
-        activeEntitiesCount={entities.filter((e) => e.is_active).length}
-        provider={currentProvider}
         gateState={gateState}
       />
 
@@ -476,13 +464,12 @@ export default function Home() {
           onOpenAICopilot={() => setIsCopilotOpen(!isCopilotOpen)}
           isCopilotOpen={isCopilotOpen}
           onOpenExportModal={() => setIsExportModalOpen(true)}
-          onSaveDocument={handleSaveDocument}
           onNewIntake={handleReset}
           hasDocument={!!docIR}
         />
 
         <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
-          <div className="mx-auto w-full max-w-[1400px] space-y-5 px-4 py-6 sm:px-6 lg:py-8">
+          <div className="mx-auto w-full max-w-[1400px] space-y-4 px-4 py-5 sm:px-6 lg:py-6">
             {toastMessage && (
               <div role="status" className="flex items-center justify-between gap-4 rounded-md border border-seal-line bg-seal-tint px-4 py-2.5 text-sm text-seal-strong">
                 <span>{toastMessage}</span>
@@ -525,9 +512,6 @@ export default function Home() {
             {docIR && !showIntake && activeView !== 'notes' && (
               <>
                 <DocumentHeader
-                  docIR={docIR}
-                  entities={entities}
-                  activeView={activeView}
                   title={VIEW_COPY[activeView]?.title ?? docIR.source.filename}
                   description={VIEW_COPY[activeView]?.description ?? ''}
                 />
@@ -551,7 +535,6 @@ export default function Home() {
                     onUnresolvedUncertainChange={setUnresolvedUncertain}
                     resolvedUncertainKeys={resolvedUncertainKeys}
                     onResolveUncertainKey={(key) => setResolvedUncertainKeys((prev) => new Set([...prev, key]))}
-                    onSaveDocument={handleSaveDocument}
                     onAddQuickNote={handleQuickAddNote}
                   />
                 )}
@@ -566,7 +549,6 @@ export default function Home() {
                     documentName={docIR.source.filename}
                     onProceedToAI={() => selectView('ai')}
                     onBackToReview={() => selectView('review')}
-                    onSaveDocument={handleSaveDocument}
                     aiLocked={!gatePassed}
                     gateReason={gateReason}
                   />

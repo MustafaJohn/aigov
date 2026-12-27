@@ -3,8 +3,14 @@
 import React, { useState } from 'react';
 import { Database, Download, FileCheck2, Loader2, NotebookPen, Package } from 'lucide-react';
 import { Block, DetectedEntity, LegalNote } from '../lib/types';
-import { compileProtectedDocument, downloadProcessedDocument, downloadTextFile } from '../lib/restore';
-import { Badge, Button, Dialog, Segmented } from './ui';
+import {
+  buildEntitiesCSV,
+  buildNotesMarkdown,
+  compileProtectedDocument,
+  downloadProcessedDocument,
+  downloadTextFile,
+} from '../lib/restore';
+import { Button, Dialog, Segmented } from './ui';
 
 type ExportFormat = 'docx' | 'pdf' | 'txt';
 type RedactionMode = 'restorable' | 'permanent';
@@ -59,49 +65,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleDownloadEntitiesCSV = () => {
-    const headers = ['Entity ID', 'Original Text', 'Type', 'Jargon Token', 'Status', 'Origin'];
-    const rows = entities.map((e) => [
-      e.id,
-      `"${e.text.replace(/"/g, '""')}"`,
-      e.type,
-      e.placeholder,
-      e.is_active ? 'Active' : 'Unhighlighted',
-      e.is_manual ? 'Manual' : 'Auto',
-    ]);
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    downloadTextFile(csvContent, `entities-${documentName}.csv`);
+    downloadTextFile(buildEntitiesCSV(entities), `entities-${documentName}.csv`);
   };
 
   const handleDownloadNotes = () => {
     if (notes.length === 0) return;
-    const compiled = notes
-      .map((n) => `# ${n.title} [${n.category || 'General'}]\n*Date: ${n.created_at}*\n\n${n.content}\n\n---\n`)
-      .join('\n');
-    downloadTextFile(compiled, `case-notes-${documentName}.md`);
+    downloadTextFile(buildNotesMarkdown(notes), `case-notes-${documentName}.md`);
   };
 
   const handleDownloadBundle = () => {
     const redactedText = compileProtectedDocument(blocks, entities, false);
     const activeEntities = entities.filter((e) => e.is_active);
 
-    const bundle = `# PROJECT LEGAL MATTER BUNDLE
+    const bundle = `# Project Legal Matter Bundle
 Document: ${documentName}
 Export Date: ${new Date().toISOString()}
-Status: Redacted with Typed Placeholders ([PERSON 1], [ORG 2])
 
 ---
 
-## 1. REDACTED DOCUMENT TEXT
+## Redacted document
 ${redactedText}
 
 ---
 
-## 2. PROTECTED PII ENTITIES (${activeEntities.length} active)
-${activeEntities.map((e) => `- **${e.type}**: "${e.text}" replaced with \`${e.placeholder}\``).join('\n')}
+## Masked items (${activeEntities.length})
+${activeEntities.map((e) => `- **${e.type}**: "${e.text}" → \`${e.placeholder}\``).join('\n')}
 
 ---
 
-## 3. CASE NOTES & LAWYER WORKSPACE (${notes.length} notes)
+## Case notes (${notes.length})
 ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at}*\n${n.content}`).join('\n\n')}
 `;
 
@@ -113,33 +105,28 @@ ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at
       open={isOpen}
       onClose={onClose}
       title="Export"
-      description="Files download to this computer. Word, PDF and text copies are built by the firm's gateway server; nothing is sent to an AI provider."
+      description="Files download to this computer. Nothing is sent to an AI provider."
       size="lg"
     >
-      <section aria-labelledby="export-protected" className="mb-4 rounded-lg border border-seal-line bg-seal-tint/50 p-4">
+      <section aria-labelledby="export-protected" className="mb-4 rounded-lg border border-seal-line bg-seal-tint/40 p-4">
         <div className="flex items-start gap-3">
-          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface">
-            <FileCheck2 className="h-5 w-5 text-seal" />
-          </span>
+          <FileCheck2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-seal" />
           <div className="min-w-0 flex-1">
-            <h3 id="export-protected" className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+            <h3 id="export-protected" className="text-sm font-semibold text-ink">
               Protected copy
-              <Badge tone="seal">Safe to share</Badge>
             </h3>
-            <p className="text-[13px] text-muted">
-              The document with every masked item replaced, keeping your saved notes as annotations if you choose.
-            </p>
+            <p className="text-[13px] text-muted">Masked document ready to share outside the firm.</p>
           </div>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <Segmented<RedactionMode>
-            label="How masked items appear"
+            label="Masking style"
             value={redactionMode}
             onChange={setRedactionMode}
             options={[
-              { value: 'restorable', label: 'Placeholders [PERSON 1]' },
-              { value: 'permanent', label: 'Blacked out ████' },
+              { value: 'restorable', label: 'Placeholders' },
+              { value: 'permanent', label: 'Blacked out' },
             ]}
           />
           <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
@@ -149,7 +136,7 @@ ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at
               onChange={(e) => setIncludeAnnotations(e.target.checked)}
               className="h-4 w-4 rounded border-line-strong accent-[var(--color-brand)]"
             />
-            Include case notes ({notes.length})
+            Include notes ({notes.length})
           </label>
         </div>
 
@@ -185,27 +172,27 @@ ${notes.map((n) => `### ${n.title} (${n.category || 'General'})\n*${n.created_at
 
       <ul className="divide-y divide-line">
         <ExportRow
-          icon={<Database className="h-5 w-5 text-exposed" />}
+          icon={<Database className="h-4 w-4 text-exposed" />}
           title="Detected items (.csv)"
-          detail={`All ${entities.length} items with their original text and placeholder.`}
-          tag={<Badge tone="exposed">Contains personal data</Badge>}
-          action={<Button size="sm" variant="secondary" onClick={handleDownloadEntitiesCSV}>Download</Button>}
+          detail={`${entities.length} items. Includes original personal data.`}
+          caution
+          action={<Button size="sm" variant="secondary" onClick={handleDownloadEntitiesCSV}>Download CSV</Button>}
         />
         <ExportRow
-          icon={<NotebookPen className="h-5 w-5 text-muted" />}
+          icon={<NotebookPen className="h-4 w-4 text-muted" />}
           title="Case notes (.md)"
-          detail={`${notes.length} note${notes.length === 1 ? '' : 's'} from this browser.`}
+          detail={`${notes.length} note${notes.length === 1 ? '' : 's'} saved in this browser.`}
           action={
             <Button size="sm" variant="secondary" onClick={handleDownloadNotes} disabled={notes.length === 0}>
-              Download
+              Download notes
             </Button>
           }
         />
         <ExportRow
-          icon={<Package className="h-5 w-5 text-brand" />}
+          icon={<Package className="h-4 w-4 text-brand" />}
           title="Matter bundle (.md)"
-          detail="Protected copy, the list of masked items with originals, and case notes in one file."
-          tag={<Badge tone="exposed">Contains personal data</Badge>}
+          detail="Protected copy, detected items and notes. Includes original personal data."
+          caution
           action={<Button size="sm" variant="primary" onClick={handleDownloadBundle}>Download bundle</Button>}
         />
       </ul>
@@ -217,26 +204,23 @@ function ExportRow({
   icon,
   title,
   detail,
-  tag,
+  caution = false,
   action,
 }: {
   icon: React.ReactNode;
   title: string;
   detail: string;
-  tag?: React.ReactNode;
+  caution?: boolean;
   action: React.ReactNode;
 }) {
   return (
     <li className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-      <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-vellum">
+      <span aria-hidden="true" className="shrink-0">
         {icon}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
-          {title}
-          {tag}
-        </p>
-        <p className="text-[13px] text-muted">{detail}</p>
+        <p className="text-sm font-medium text-ink">{title}</p>
+        <p className={caution ? 'text-xs text-exposed' : 'text-xs text-muted'}>{detail}</p>
       </div>
       <div className="shrink-0">{action}</div>
     </li>
