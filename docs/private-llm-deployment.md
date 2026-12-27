@@ -1,6 +1,8 @@
 # Private model deployment (DeepSeek) — decision record and runbook
 
-Author: Rishi · Status: **backend ready, nothing deployed, tier switched off** · 8 December 2026
+Author: Rishi · Status: **backend ready, nothing deployed, tier switched off** · 8 December 2026 (deployment target updated to GCP Cloud Run, 28 December 2026)
+
+> **Note:** For the backend's own hosting, deployment moved from Render to **GCP Cloud Run (`europe-west2`)** on 26 Dec 2026. The `backends.json` config also defines a `private-gcp-ollama` slot (IAP tunnel with custom CA bundle support currently in progress in `llm_dispatch.py` / `backends.example.json`) alongside `cloud-deepseek` and `private-gpu-deepseek`. All private backends remain off by default.
 
 ## What exists today
 
@@ -66,7 +68,7 @@ outside the UK. The smoke test prints the model the endpoint reports.
 1. Create the AWS account under the company, turn on MFA for the root user, add a monthly **budget alert** (for example £25) before anything else.
 2. In the console, switch to **Europe (London)** and open Amazon Bedrock, Model catalog. Find DeepSeek, enable access if asked, and note the exact **model ID**.
 3. Create an **Amazon Bedrock API key** (short-term is safest; a long-term key only if you must) and keep it in a password manager. Do not paste it into chat, GitHub or the frontend.
-4. Put these on the **Render backend** only: `CLOUD_DEEPSEEK_BASE_URL`, `PRIVATE_LLM_ALLOWED_HOSTS=bedrock-runtime.eu-west-2.amazonaws.com`, `CLOUD_DEEPSEEK_API_KEY`, `CLOUD_DEEPSEEK_MODEL=<exact model ID>`. Leave `CLOUD_DEEPSEEK_ENABLED=false`.
+4. Put these on the **Cloud Run backend (`legal-backend`)** environment/secrets only: `CLOUD_DEEPSEEK_BASE_URL`, `PRIVATE_LLM_ALLOWED_HOSTS=bedrock-runtime.eu-west-2.amazonaws.com`, `CLOUD_DEEPSEEK_API_KEY`, `CLOUD_DEEPSEEK_MODEL=<exact model ID>`. Leave `CLOUD_DEEPSEEK_ENABLED=false`.
 5. From `backend/`, run `python ../scripts/check_private_llm.py`. All lines should say `OK`.
 6. Test two or three real, redacted documents; compare quality with the Standard tier; then follow "Switching on" below.
 

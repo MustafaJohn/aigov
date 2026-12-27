@@ -4,6 +4,20 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-28] - Update project documentation for Cloud Run, GLiNER default, and current architecture (Amaan)
+- **Decision:** Updated all active markdown documentation to reflect the migration from Render (512 MB free tier) to GCP Cloud Run (`europe-west2`), GLiNER (`onnx-community/gliner_medium-v2.1` FP32 ONNX) startup loading with `tesseract-ocr` in Docker, in-place export/preview, config-driven AI dispatch, and relocated `docs/` spec paths.
+- **Reason:** Documentation had drifted behind the codebase — `docs/DEVELOPER_GUIDE.md` still described the legacy Notion UI, `XXX_1`/`XYZ_2` jargon tokens, BYOK inputs, and Render free tier; `CLAUDE.md` and `.claude/skills/start-task/SKILL.md` had stale root-level spec links; `docs/ROADMAP.md` and `docs/private-llm-deployment.md` still referenced Render / 512 MB limits.
+- **Key Changes:**
+  - `docs/DEVELOPER_GUIDE.md`: Rewritten to match the current architecture, API routes, GLiNER/rules detector, local Tesseract OCR, `llm_dispatch.py` / `audit.py`, in-place export/preview, accessible UI components, and Cloud Run (`legal-backend` / `legal-frontend`) deployment.
+  - `README.md`: Updated stack overview (GLiNER ONNX, PyMuPDF/ReportLab, Tesseract OCR, Cloud Run) and quick-start link to `docs/DEVELOPER_GUIDE.md`.
+  - `CLAUDE.md`, `backend/CLAUDE.md`, `.claude/skills/start-task/SKILL.md`: Fixed `docs/` paths, updated API endpoint list and file map, added Cloud Run / GLiNER / in-place export runtime notes, and replaced the obsolete `DEVELOPER_GUIDE.md` warning.
+  - `docs/private-llm-deployment.md`: Switched backend deployment reference from Render to Cloud Run (`legal-backend`) and noted the `private-gcp-ollama` slot alongside `cloud-deepseek` and `private-gpu-deepseek`.
+  - `docs/ROADMAP.md`: Updated item 8 (noting existing `FormattedPreview.tsx` / `/api/documents/preview`) and item 9 (Cloud Run `2 vCPU / 4 GiB` sizing instead of 512 MB ceiling).
+  - `PROJECT_CONTEXT_AND_RULES.md` (local, gitignored): Updated Ground Rule 5, stack overview, spec link, and performance/deployment notes for Cloud Run + GLiNER.
+- **Verification:** Re-grepped all markdown docs (excluding historical `CHANGELOG.md` entries) to confirm no stale Render deployment instructions, `XXX_1`/`XYZ_2` references, BYOK references, or broken root-level spec paths remain. Documentation-only change (no code, schema, or test behavior modified).
+
+---
+
 ## [2026-12-26] - GLiNER default startup loading, health/CORS hardening, and Cloud Run deployment (Amaan)
 - **Decision:** Made GLiNER (`onnx-community/gliner_medium-v2.1`, FP32 ONNX) the default detector loaded once at FastAPI startup, added `/health`, tightened `ALLOWED_ORIGINS` env parsing, added `backend/backends.json`, and deployed both `legal-backend` and `legal-frontend` to Google Cloud Run (`europe-west2`).
 - **Reason:** Eliminate cold per-request GLiNER model loading, ensure the Docker image runs completely offline (`HF_HUB_OFFLINE=1`) using the benchmarked medium FP32 ONNX model while keeping the rule-based pipeline intact, and deploy the full app with fail-closed backend config.

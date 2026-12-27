@@ -1,209 +1,210 @@
-# 📘 Project Legal: Developer Architecture & Notion Workspace Guide
+# Project Legal: Developer Architecture Guide
 
-Welcome to the **Project Legal** developer guide! This document explains in simple, plain English what every single file in the project does, how the pieces fit together, and how the **Notion-style legal workspace** interface is structured.
+This guide explains what each part of **Project Legal** does, how a document moves through the gateway, how to run it locally, and how it is deployed on **Google Cloud Run (`europe-west2`)**.
 
----
-
-## 🏛️ High-Level System Architecture
-
-Project Legal is an **AI-Safe Legal Workspace** designed for law firms and lawyers. Rather than a static, linear website or wizard, it provides a full **Notion-like interactive legal workspace**:
-
-```
-┌─────────────────┬─────────────────────────────────────────────────────────────┬──────────────────┐
-│ ⚖️ Notion        │ Top Breadcrumbs: Project Legal / [Doc] / Redaction Studio      │ ✨ Notion AI     │
-│ Sidebar         ├─────────────────────────────────────────────────────────────┤ Copilot Drawer   │
-│ (260px wide,    │ Notion Page Header: 📄 Title, Properties (Blocks, PII)      │ (Slide-over on   │
-│ Collapsible)    │ View Tabs: [ Split Review | Redacted | AI | Database | Notes│ Right Side)      │
-│                 ├─────────────────────────────────────────────────────────────┤                  │
-│ - Quick Actions │                                                             │ - Self-Prompts   │
-│ - Studio Views  │                  MAIN CONTENT CANVAS                        │ - Chat Follow-up │
-│ - Session Files │                                                             │ - Add to Notes   │
-│ - Recent Notes  │                                                             │                  │
-│ - Model BYOK    │                                                             │                  │
-└─────────────────┴─────────────────────────────────────────────────────────────┴──────────────────┘
-```
+For non-negotiable privacy rules and contributor workflow, see [CLAUDE.md](../CLAUDE.md).
 
 ---
 
-## 📂 Project Directory Structure
+## System Architecture
 
+Project Legal is a privacy-by-design AI gateway for UK solicitors and law firms. Client documents are parsed into a uniform Internal Representation (IR), scanned for UK GDPR personal and confidential data, masked behind consistent **typed placeholders** (`[PERSON 1]`, `[ORG 1]`, `[NI NUMBER 1]`), checked unconditionally by an outbound guard, dispatched to a configured AI tier, and restored **only inside the user's browser**.
+
+```text
+Upload (.docx / .xlsx / .pdf / .txt)
+  └─▶ parser/intake.py (+ local Tesseract OCR) ──▶ DocumentIR + ParseReport
+        └─▶ detector/engine.py (regex + GLiNER ONNX default / spaCy rules fallback)
+              └─▶ Side-by-Side Review & Gate (original vs protected, uncertain items)
+                    └─▶ guard/checker.py (fail-closed outbound check on doc + prompt)
+                          └─▶ llm/llm_dispatch.py (demo / standard / private)
+                                └─▶ guard/checker.py (inbound warnings) + llm/audit.py (metadata only)
+                                      └─▶ Browser-side restoration (frontend/lib/restore.ts)
 ```
+
+---
+
+## Directory Structure
+
+```text
 LegalTech/
 ├── backend/
 │   ├── app/
 │   │   ├── detector/
-│   │   │   ├── engine.py           # PII Detection & Random Jargon Token Generator
-│   │   │   └── patterns.py         # Regex patterns for UK/International identifiers
+│   │   │   ├── engine.py         # Orchestrates detection, clustering, dedupe & placeholders
+│   │   │   ├── gliner_ner.py     # Startup-loaded GLiNER ONNX NER extractor (default)
+│   │   │   ├── spacy_loader.py   # Singleton spaCy en_core_web_sm loader (helpers + rules mode)
+│   │   │   ├── patterns.py       # UK GDPR regex patterns, validators & GDPR categories
+│   │   │   ├── names.py          # Algorithmic name parsing, forms & org-stem helpers
+│   │   │   └── vocab.py          # Domain keyword vocabularies (health, religion, banks, etc.)
 │   │   ├── guard/
-│   │   │   └── checker.py          # Pre-flight outbound leak verifier
+│   │   │   └── checker.py        # Fail-closed outbound leak guard & inbound warning scan
 │   │   ├── llm/
-│   │   │   └── client.py           # Multi-provider LLM client (Demo, OpenAI, Claude, Gemini)
+│   │   │   ├── llm_dispatch.py   # Config-driven, fail-closed OpenAI-compatible dispatcher
+│   │   │   ├── client.py         # Summary execution + offline demo briefing generator
+│   │   │   └── audit.py          # Metadata-only AuditRecord logger
 │   │   ├── parser/
-│   │   │   ├── intake.py           # Universal document intake & gate manager
-│   │   │   ├── docx_parser.py      # Word (.docx) extractor
-│   │   │   ├── xlsx_parser.py      # Excel (.xlsx) extractor
-│   │   │   ├── pdf_parser.py       # PDF (.pdf) extractor
-│   │   │   └── txt_parser.py       # Plain text (.txt) extractor
-│   │   ├── main.py                 # FastAPI entry point & API endpoints
-│   │   └── models.py               # Pydantic data schemas
-│   └── requirements.txt            # Python backend dependencies
+│   │   │   ├── intake.py         # Format routing, ParseReport & fail-safe gate status
+│   │   │   ├── docx_parser.py    # WordprocessingML XML parser (hidden/tracked content)
+│   │   │   ├── xlsx_parser.py    # Excel values + formulas parser (hidden sheets/rows/cols)
+│   │   │   ├── pdf_parser.py     # Layout-aware PDF parser, annotations & redaction marks
+│   │   │   ├── ocr.py            # Local pypdfium2 + Tesseract OCR with confidence gate
+│   │   │   └── txt_parser.py     # Plain text parser
+│   │   ├── exporter.py           # In-place & fallback .docx / .pdf / .xlsx / .txt export & preview
+│   │   ├── source_store.py       # In-memory original file bytes per doc_id for in-place redaction
+│   │   ├── main.py               # FastAPI app, startup lifespan, CORS & API routes
+│   │   └── models.py             # Shared Pydantic schemas (mirrored in frontend/lib/types.ts)
+│   ├── backends.json             # Production backend definitions (referenced via LLM_BACKENDS_CONFIG)
+│   ├── backends.example.json     # Local/example backend config template
+│   ├── Dockerfile                # Cloud Run container image (tesseract-ocr + pre-cached GLiNER ONNX)
+│   ├── requirements.txt          # Full backend dependencies (incl. spaCy, GLiNER, ONNX, OCR)
+│   ├── requirements-gliner.txt   # Standalone GLiNER/ONNX dependency list
+│   └── requirements-dev.txt      # Dev/test extras (pytest)
 │
 ├── frontend/
 │   ├── app/
-│   │   ├── layout.tsx              # Root HTML layout with font and CSS
-│   │   ├── page.tsx                # Master workspace coordinator & view manager
-│   │   └── globals.css             # Notion color palette & scrollbars
+│   │   ├── layout.tsx            # Root layout, fonts (Public Sans, Source Serif 4, IBM Plex Mono)
+│   │   ├── page.tsx              # Workspace coordinator, gate logic & API orchestration
+│   │   └── globals.css           # Tailwind v4 design tokens & privacy-state palette
 │   ├── components/
-│   │   ├── Sidebar.tsx       # Collapsible left navigation bar
-│   │   ├── TopBar.tsx        # Top breadcrumb trail & action triggers
-│   │   ├── DocumentHeader.tsx    # Notion document title, properties & view tabs
-│   │   ├── SideBySideReview.tsx    # Redaction Studio (Original vs Redacted Preview)
-│   │   ├── RedactedOnlyView.tsx    # Clean full-page redacted document view
-│   │   ├── AILegalStudio.tsx       # Full-page AI Legal Studio (Self-prompts & chat)
-│   │   ├── AICopilotDrawer.tsx     # Notion AI slide-over drawer (usable on any page)
-│   │   ├── EntityDatabaseTable.tsx # Notion-style database table of all PII tokens
-│   │   ├── NotesPanel.tsx          # Notion-style case pages & legal notes
-│   │   ├── IntakeScreen.tsx        # Clean drag-and-drop document intake
-│   │   ├── GateBanner.tsx          # Document readiness indicator
-│   │   └── ExportModal.tsx         # Central export & local download hub
-│   ├── lib/
-│   │   ├── restore.ts              # Redacted document compiler & download helper
-│   │   ├── types.ts                # TypeScript data interfaces
-│   │   └── syntheticSamples.ts     # Seeded synthetic test documents
-│   └── package.json                # Next.js and frontend dependencies
+│   │   ├── IntakeScreen.tsx      # Upload dropzone, synthetic sample loader & privacy steps
+│   │   ├── TopBar.tsx            # Breadcrumbs, export & reset actions
+│   │   ├── Sidebar.tsx           # Collapsible navigation, active document & notes list
+│   │   ├── CustodyRail.tsx       # Workflow step indicator (available component)
+│   │   ├── DocumentHeader.tsx    # Document title, status & view tabs
+│   │   ├── GateBanner.tsx        # READY_WITH_WARNINGS / BLOCKED notices & acknowledgement
+│   │   ├── SideBySideReview.tsx  # Review studio, uncertain gate, custom categories & overrides
+│   │   ├── RedactedOnlyView.tsx  # Clean protected copy, formatted preview & comparison view
+│   │   ├── FormattedPreview.tsx  # Renders backend in-place redacted preview
+│   │   ├── AILegalStudio.tsx     # Full-page AI studio, practice-area presets & output review
+│   │   ├── AICopilotDrawer.tsx   # Slide-over Quick ask drawer
+│   │   ├── EntityDatabaseTable.tsx # Searchable/filterable detected items table + CSV export
+│   │   ├── NotesPanel.tsx        # Local session case notes editor
+│   │   ├── ExportModal.tsx       # Unified .docx / .pdf / .txt / CSV / notes export dialog
+│   │   └── ui.tsx                # Shared accessible primitives (Button, Badge, Token, Dialog, etc.)
+│   └── lib/
+│       ├── types.ts              # TypeScript mirrors of backend/app/models.py
+│       ├── restore.ts            # Client-side placeholder ↔ original key map & restoration
+│       ├── prompts.ts            # Practice-area detection & legal task presets
+│       └── syntheticSamples.ts   # Built-in synthetic documents for testing
 │
-├── DEVELOPER_GUIDE.md              # This documentation file
-└── README.md                       # Quickstart guide
+├── docs/                         # Specs, roadmap, private LLM runbook & this guide
+├── scripts/
+│   └── check_private_llm.py      # Smoke test for private OpenAI-compatible endpoints
+└── tests/                        # Unit tests, regression suite, eval.py & eval_ingestion.py
 ```
 
 ---
 
-## 🎨 The Notion-Style UI Components
+## API Endpoints (`backend/app/main.py`)
 
-### 1. `frontend/components/Sidebar.tsx`
-- **Collapsible Sidebar:** Toggled with `PanelLeft` / `PanelLeftClose` (like Notion's `Ctrl+\`).
-- **Workspace Switcher:** Branded *"⚖️ Project Legal"* with workspace metadata.
-- **Quick Action Buttons:** 1-Click *"Intake New Document"* and *"New Note Page"*.
-- **Workspace Views:** Links to **Intake**, **Redaction Studio**, **Entity Database (Table)**, **Notion AI Copilot**, and **Case Notes**.
-- **Active Document Section:** Displays currently open file with status indicator (`● Ready`).
-- **Notes Pages Sub-tree:** Lists all created notes with categorized Notion emojis (`📝`, `⚠️`, `⚖️`, `💡`).
-- **Footer:** Model status badge (`Model: Demo / BYOK`).
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/health` | Lightweight liveness probe (`{"status": "ok"}`) |
+| `GET` | `/api/health` | Service health metadata |
+| `POST` | `/api/documents/upload` | Parse into IR, store source bytes in memory, run detection (`BLOCKED` docs return empty entities) |
+| `POST` | `/api/documents/export` | Export redacted `.docx`, `.pdf`, or `.txt` (`restorable` or `permanent`, optional notes) |
+| `POST` | `/api/documents/preview` | Return formatting-preserving preview bytes for PDF/DOCX/XLSX |
+| `POST` | `/api/guard/outbound-check` | Pre-flight outbound leakage & review-item check |
+| `GET` | `/api/llm/options` | Enabled/disabled AI tiers, regions, privacy labels & status notes |
+| `POST` | `/api/llm/summarize` | Unconditional outbound guard → tiered dispatch → inbound warnings → metadata-only audit event |
 
-### 2. `frontend/components/TopBar.tsx`
-- **Breadcrumbs:** Shows navigational path: `Project Legal / Documents / [Filename] / [Active View]`.
-- **Top Right Actions:**
-  - `✨ Ask AI`: Toggles the Notion AI Copilot side-drawer from any screen!
-  - `⬇️ Export`: Opens the Export & Download Hub.
-  - `🔄 Reset`: Starts a fresh intake.
-
-### 3. `frontend/components/DocumentHeader.tsx`
-- Displays the document like a Notion page:
-  - Large title with emoji icon: `📄 Commercial_Dispute_Memo.txt`.
-  - Notion-style database properties block:
-    - `Status`: `● Ready`
-    - `Protection`: `XXX / XYZ Jargon`
-    - `Blocks`: `18 blocks`
-    - `PII Items`: `17 masked`
-  - Notion view tab switcher:
-    - `[ 📄 Side-by-Side Review ]`
-    - `[ 🛡️ Redacted Text Only ]`
-    - `[ 🤖 AI Legal Studio ]`
-    - `[ 🗃️ Entity Database ]`
-    - `[ 📝 Case Notes ]`
-
-### 4. `frontend/components/EntityDatabaseTable.tsx`
-- An authentic **Notion Database Table view** for all PII items:
-  - Columns: Checkbox (`Status`), Original Value (`Sensitive Value`), Category (`PII Classification`), Replacement (`Jargon Token` like `XXX_1`), `Confidence`, `Origin` (`Auto` vs `Manual`), and Delete action.
-  - Search box and PII Type dropdown filter.
-  - Quick *"Add redaction term"* form to redact custom phrases across the document.
-  - *"Export CSV"* button to download the entity manifest.
-
-### 5. `frontend/components/AICopilotDrawer.tsx`
-- A slide-over right drawer (width ~380px) matching Notion AI:
-  - Users can read the document on the left and query the AI on the right simultaneously!
-  - Includes the **1-Click Self-Prompts** grid.
-  - Interactive chat for follow-up legal queries.
-  - *"Save to Notes"* and *"Download Markdown"* buttons on each response.
-
-### 6. `frontend/components/ExportModal.tsx`
-- Central download hub modal allowing 1-click downloads for:
-  - 📄 **Redacted Document** (`.txt`)
-  - 🗃️ **Entity Database Manifest** (`.csv`)
-  - 📝 **All Case Notes** (`.md`)
-  - 📦 **Complete Matter Bundle** (`.md` containing full document + tokens + notes)
-
-### 7. `frontend/components/SideBySideReview.tsx` (Redaction Studio)
-- Left side: Original parsed text with **interactive mouse selection** (*"Redact Selection as XXX/XYZ"*), click-to-toggle highlights, and custom phrase input.
-- Middle: Entities inspector with search and type filters.
-- Right side: Live preview showing text with `XXX` and `XYZ` random jargon tokens.
-
-### 8. `frontend/components/NotesPanel.tsx` (Case Notes)
-- Notion-style sub-pages with categorized emojis (`📝`, `⚠️`, `⚖️`, `💡`, `📌`).
-- Live page title and content editor.
-- Automatically saved to browser `localStorage` and downloadable as Markdown.
+CORS is restricted via `ALLOWED_ORIGINS` (comma-separated, defaulting to `http://localhost:3000`) with `allow_credentials=False`.
 
 ---
 
-## 🔍 Backend Architecture
+## Backend Subsystems
 
-### 1. `backend/app/detector/patterns.py` & `engine.py`
-- Detects UK/international PII using regular expressions:
-  - **Account Numbers:** Requires banking context keywords (no more false positives on random 8-digit numbers).
-  - **Person Names:** Honorifics (`Mr. Jonathan Vance`), role-based (`Claimant: Jonathan Vance`), and common first names + surnames.
-  - **Organisations:** Constrained to 1–4 words before legal suffixes (`LLP`, `Ltd`, `PLC`, `Holdings`, `Chambers`, `Solicitors`) and banks (`Barclays Bank`, `HSBC`), excluding "National Insurance".
-  - **Addresses & Postcodes:** UK postcodes (`N5 2EF`) and street addresses (`42 Highbury Grove, London`).
-  - **NI Numbers, Sort Codes, Phones, Emails, Monetary Amounts, Matter Refs, Dates of Birth.**
-- Replaces entities with consistent random jargon tokens (`XXX_1`, `XYZ_2`, `XXX_3`, etc.) rather than `[REDACTED]`.
+### 1. Parsing & Local OCR (`backend/app/parser/`)
+- `intake.py` routes `.docx`, `.xlsx`, `.pdf`, and `.txt` files and sets the gate status:
+  - `BLOCKED` for unsupported/empty/oversized/unreadable files, password-protected PDFs, or any block marked with `locator["gate_block_reason"]` (unread scans, OCR below `OCR_BLOCK_CONFIDENCE`, pages over `OCR_MAX_PAGES`).
+  - `READY_WITH_WARNINGS` whenever off-page content is detected (comments, tracked changes, hidden rows/columns/sheets, annotations, attachments, OCR'd pages, etc.).
+  - `READY` for plain visible text with no hidden-content warnings.
+- `docx_parser.py`: walks WordprocessingML XML directly (tracked insertions/deletions, hidden text, comments, footnotes/endnotes, headers/footers, text boxes, core/custom properties, checkbox glyph normalization).
+- `xlsx_parser.py`: reads workbook twice (cached values and formulas) across hidden sheets/rows/columns, comments, formulas, hyperlinks, headers/footers, data validations, defined names, and properties.
+- `pdf_parser.py`: layout-aware text extraction, annotations, unapplied `/Redact` marks (reporting text still underneath), form fields/options, attachments, bookmarks, Info/XMP metadata.
+- `ocr.py`: renders scanned PDF pages locally with `pypdfium2` and runs Tesseract single-threaded (`OMP_THREAD_LIMIT=1`). Controlled by `OCR_ENABLED` (`true`), `OCR_MAX_PAGES` (`20`), `OCR_DPI` (`300`), `OCR_WARN_CONFIDENCE` (`0.80`), `OCR_BLOCK_CONFIDENCE` (`0.60`), and `OCR_PAGE_TIMEOUT` (`60`).
+- Verification: `tests/eval_ingestion.py` checks seeded hidden content and OCR gate behavior.
 
-### 2. `backend/app/parser/` (intake and the fail-safe gate)
-- `intake.py` routes `.docx`, `.xlsx`, `.pdf` and `.txt` to their parsers and sets the gate status:
-  - `BLOCKED` for unsupported, empty or oversized files, unreadable files, documents with no text, and any block a parser marks with `locator["gate_block_reason"]` (unread scanned pages, OCR below the minimum confidence, pages over the OCR limit, password-protected PDFs).
-  - `READY_WITH_WARNINGS` whenever anything off-page was found (comments, tracked changes, hidden rows, annotations, attachments, OCR'd pages and so on). The lawyer must acknowledge these before AI dispatch.
-  - `READY` only when the file is plain visible text.
-- Every parser surfaces content that is in the file but not on the page, as its own block. `Block.visibility` is always `visible`, `hidden` or `metadata`; `Block.type` names the kind and shows as a badge on the review screen.
-  - `docx_parser.py`: walks the Word XML directly; tracked insertions and deletions, hidden text, comments, headers and footers, footnotes and endnotes, text boxes, core and custom properties.
-  - `xlsx_parser.py`: loads the workbook twice (values and formulas); hidden sheets, rows and columns, cell comments, formula text, hyperlinks, headers and footers, dropdown lists, defined names, properties.
-  - `pdf_parser.py`: layout-aware text, annotations of every kind, unapplied redaction marks (with the text still underneath), form fields and dropdown options, attachments, bookmarks, Info and XMP properties.
-  - `ocr.py`: scanned PDF pages rendered with pypdfium2 and read with Tesseract, locally. Per-page confidence; below `OCR_WARN_CONFIDENCE` (0.80) the document gets a warning, below `OCR_BLOCK_CONFIDENCE` (0.60) it is blocked. At most `OCR_MAX_PAGES` (20) pages are read per document; any scanned page beyond that blocks the document. Where Tesseract is not installed (the Render free tier) every scanned page blocks the document, with advice to upload a text-based version.
-- Tests: `tests/eval_ingestion.py` checks every seeded off-page item in `tests/synthetic/**/*.expected.json` and the OCR gate cases. Run it alongside `tests/eval.py` before every merge.
+### 2. Personal Data Detection (`backend/app/detector/`)
+- Strictly algorithmic (no hardcoded client names or test-specific terms), aligned with [PERSONAL_DATA_SPECIFICATION.md](PERSONAL_DATA_SPECIFICATION.md).
+- **Default mode (`DETECTOR_MODE=gliner`):** FastAPI `lifespan` loads `GLINER_MODEL` (default `onnx-community/gliner_medium-v2.1`, FP32 ONNX) once at startup into `app.state.ner` and registers it via `set_gliner_model()`. `gliner_ner.py` uses offset-mapped whitespace collapsing, duplicate-block replay, block packing, length-sorted batching, ALL-CAPS re-scanning, and algorithmic noise filtering.
+- **Fallback mode (`DETECTOR_MODE=rules`):** Uses singleton `spaCy en_core_web_sm` NER (`spacy_loader.py`) alongside the same regex/validator/clustering pipeline.
+- **Shared post-processing (`engine.py`):** Structured UK GDPR regexes & validators (`patterns.py`, `vocab.py`), deceased-person exclusion, metadata-block skipping (`visibility == "metadata"`), person clustering & alias resolution (`names.py`), org-stem extraction, GDPR category classification (`ORDINARY_PERSONAL`, `SPECIAL_CATEGORY`, `CRIMINAL_OFFENCE`, `CORPORATE_BUSINESS`, `CUSTOM`), and typed placeholder allocation (`[PERSON 1]`, `[ORG 1]`, `[NI NUMBER 1]`, etc.).
+- Every `DetectedEntity` carries `canonical_id`, `surface_forms`, `tier` (`confident` / `uncertain` / `manual`), and `gdpr_category`.
 
-### 3. `backend/app/llm/client.py`
-- Multi-provider client supporting OpenAI, Anthropic Claude, Google Gemini, and a built-in instant local Demo simulator.
-- Pre-configured with UK legal reasoning for all 6 self-prompt scenarios.
+### 3. Outbound / Inbound Guard (`backend/app/guard/checker.py`)
+- Enforced unconditionally in `POST /api/llm/summarize` (only disabled by an explicit operator env var `ENABLE_OUTBOUND_GUARD=false`).
+- Screens both `protected_text` and `user_prompt` for unmasked entity surface forms, ALL-CAPS variants, and raw structured PII directly (even if `active_entities` is empty).
+- Separates hard blocks (`leaked_items`, `prompt_leaks`) from soft review items (`review_items`) requiring lawyer acknowledgement.
+- `check_inbound()` scans model replies for unmasked/unexpected identifiers and populates `inbound_warnings` (warnings only).
+
+### 4. Config-Driven AI Dispatch & Audit (`backend/app/llm/`)
+- `llm_dispatch.py`: Replaces legacy BYOK inputs with server-configured OpenAI-compatible tiers (`demo`, `standard`, `private`) loaded from `LLM_BACKENDS_CONFIG` (or `backends.example.json` when `ALLOW_EXAMPLE_BACKENDS_CONFIG=true`).
+- Private tiers stay **disabled by default** (`*_ENABLED=false`), validate host allowlists (`PRIVATE_LLM_ALLOWED_HOSTS`), refuse `disallowed_private_hosts` (including public AI providers and DeepSeek's own API), and strip `<think>...</think>` reasoning blocks before the guard/lawyer sees the output.
+- `audit.py`: Writes metadata-only `AuditRecord` JSON events (timestamp, tier, backend/model/region, token counts, entity counts by type, leak/warning counts, outcome) to structured logs and optionally `AUDIT_LOG_PATH`. Never logs document text, prompts, filenames, entity values, or keys.
+
+### 5. In-Place Export & Preview (`backend/app/source_store.py`, `exporter.py`)
+- `source_store.py` retains uploaded file bytes per `doc_id` in memory so exports and previews can redact original PDFs (PyMuPDF), Word `.docx`, and Excel `.xlsx` files in place while preserving layout, fonts, and tables. Falls back to generating clean output (ReportLab PDF / `python-docx` / `.txt`) when source bytes are unavailable.
 
 ---
 
-## 🚀 How to Run
+## Frontend Highlights (`frontend/`)
+- Built around privacy-state design tokens (`globals.css`): ochre for original personal data staying inside the firm, teal for placeholders, violet for manual additions, amber for items needing a decision.
+- **Original values stay in the browser:** `frontend/lib/restore.ts` builds and applies the placeholder → original mapping solely inside the client session.
+- Accessible interactive controls (`Dialog` focus trap with ref-stable `onClose`, keyboard-navigable highlights, `aria-pressed` states).
+- Unified `ExportModal` supporting Word, PDF, Text, CSV manifest, and Markdown notes.
+- `AICopilotDrawer` and `AILegalStudio` share `frontend/lib/prompts.ts` practice-area detection and task presets.
 
-### 1. Backend:
-```powershell
+---
+
+## Running Locally
+
+### Backend
+```bash
 cd backend
-.\venv\Scripts\uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+# Create venv, install CPU-only PyTorch, then:
+pip install -r requirements-dev.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-OCR needs the Tesseract program on your machine (everything else installs from `requirements.txt`):
+On macOS/Linux you can run `make setup`, `make dev-api`, `make dev-web`, `make test`, and `make check` from the repo root.
+
+Install Tesseract locally if you want scanned PDF OCR outside Docker:
 - macOS: `brew install tesseract`
-- Windows: install from https://github.com/UB-Mannheim/tesseract/wiki and add it to `PATH`
+- Windows: install from UB-Mannheim Tesseract builds and add to `PATH` (or set `TESSERACT_CMD`)
 - Ubuntu/Debian: `sudo apt-get install tesseract-ocr`
 
-Without it the app still runs, but any scanned PDF is blocked with "OCR is not installed on this server".
+Without Tesseract, scanned PDFs are blocked cleanly with a plain reason.
 
-### 2. Frontend:
-```powershell
+### Frontend
+```bash
 cd frontend
+npm install
 npm run dev
 ```
-Open your browser at `http://localhost:3000`.
+Open `http://localhost:3000`. Configure the backend URL with `NEXT_PUBLIC_API_URL` (defaults to `http://localhost:8000`).
 
 ---
 
-## ☁️ Deploying the backend on Render (free tier)
+## Deploying on GCP Cloud Run (`europe-west2`)
 
-The backend runs on Render's native Python runtime (no Docker, decided 17 Nov 2026).
+Deployment moved from Render's 512 MB free tier to **Google Cloud Run (`europe-west2`)** in December 2026 so the production backend can run GLiNER medium FP32 ONNX offline alongside Tesseract OCR.
 
-1. Build command `pip install -r requirements.txt`; start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
-2. Environment: `ALLOWED_ORIGINS=https://aigov-frontend.onrender.com`.
-3. The spaCy model installs at build time from `requirements.txt`; nothing is downloaded at runtime.
+### Backend (`legal-backend`)
+- **Container:** [backend/Dockerfile](../backend/Dockerfile) (`python:3.12-slim`).
+  - Installs `tesseract-ocr` for scanned PDF OCR in production.
+  - Installs CPU-only PyTorch and `backend/requirements.txt` (including `spacy`, `en_core_web_sm`, `gliner`, `onnxruntime`, `pymupdf`, `reportlab`).
+  - Pre-caches `onnx-community/gliner_medium-v2.1` (`onnx/model.onnx`, FP32) at build time into `/app/hf-cache`.
+  - Sets `HF_HUB_OFFLINE=1`, `DETECTOR_MODE=gliner`, and `LLM_BACKENDS_CONFIG=/app/backends.json`.
+  - Starts `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}`.
+- **Sizing:** `2 vCPU / 4 GiB` (peak startup memory ~2.19 GiB with GLiNER ONNX loaded).
+- **Environment variables:**
+  - `ALLOWED_ORIGINS`: exact Cloud Run frontend origin (e.g. `https://legal-frontend-949210101529.europe-west2.run.app`).
+  - Public provider keys (when enabled): `OPENAI_API_KEY`, `GEMINI_API_KEY`.
+  - Private tier controls (all off by default): see [private-llm-deployment.md](private-llm-deployment.md).
+- **Health checks:** `GET /health` and `GET /api/health`.
+- **Upload exclusions:** `backend/.dockerignore` and `backend/.gcloudignore` exclude `venv/`, `.env*`, `certs/`, and build artifacts.
 
-**Scanned PDFs on Render.** OCR needs the Tesseract program, which the native Python runtime cannot install, so on Render every scanned page blocks the document with: "Scanned pages … could not be read (OCR is not installed on this server)", plus advice to upload the Word or text-based PDF, or to make the scan searchable on the lawyer's own computer first. This is deliberate: a scan is never passed on unscreened. Text-layer PDFs, Word, Excel and text files are unaffected.
-
-A pip-only OCR engine was tried for the free tier and rejected: RapidOCR peaked at about 850 MB on one page (Render free allows 512 MB), and its confidence scores did not tell a good scan from an unreadable one, so they could not drive the gate. OCR works today wherever Tesseract is installed (developer machines); enabling it in production later needs a host that can install it (a paid plan or a Docker deploy).
+### Frontend (`legal-frontend`)
+- **Build:** Cloud Run Buildpacks (`frontend/.gcloudignore`, `"engines": { "node": "22.x" }` in `frontend/package.json`).
+- **Sizing:** `1 vCPU / 512 MiB`.
+- **Environment variables:** `NEXT_PUBLIC_API_URL` pointing to the deployed `legal-backend` Cloud Run URL.
