@@ -63,8 +63,22 @@ PATTERNS = {
             r"(?:Street|St\.?|Road|Rd\.?|Avenue|Ave\.?|Lane|Ln\.?|Drive|Dr\.?|Grove|Gr\.?|Way|Close|Cl\.?|Gardens|Court|Ct\.?|Boulevard|Blvd\.?|Hill|Walk|Terrace|Terr\.?|Square|Sq\.?|Crescent|Cres\.?|Place|Pl\.?|Mews|Row|Green|Park|Rise|View|Vale|Parade|Wharf|Quay|Circus|Broadway|Alley|Heath|Common|Mount|Ridge|Estate)"
             r"(?:,\s*[A-Z][a-z]+)?(?=\b|[.,;\s]|$)"
             r"|(?i:\b(?:Flat|Apartment|Apt\.?|Unit|Suite|Room)\s+(?:No\.?\s*)?(?:[A-Z]?\d{1,4}[A-Za-z]?|\d{1,4}-[A-Za-z0-9]+)(?:\s*,\s*[A-Z][A-Za-z0-9\s'&-]{2,35}(?:House|Court|Mansions|Apartments|Tower|Lodge|Place|Building|Block|Hall|Mews))?)\b"
-            r"|(?i:\b(?:(?:home|postal|residential|current|previous)\s+address|street\s+name(?:\s+and\s+number)?(?:/house\s+name)?|town|city|county|country)\b[ \t]*[:\-–][ \t]*)"
-            r"(?![.…\s]*(?:$|post\s*code|county|country))([A-Za-z0-9][A-Za-z0-9\s,'&-]{1,65}?)(?=(?:[ \t]+(?:Post\s*Code|Postcode|County|Country)\b|\t|[.;\n…]+|$))"
+            # Labelled address fields (UK and international forms)
+            r"|(?i:\b(?:(?:home|postal|residential|current|previous)\s+address|street\s+name(?:\s+and\s+number)?(?:/house\s+name)?|town|city|county|country|district|taluk|tehsil|state)\b[ \t]*[:\-–][ \t]*)"
+            r"(?![.…\s]*(?:$|post\s*code|pin\s*code|county|country))([A-Za-z0-9][A-Za-z0-9\s,'&-]{1,65}?)(?=(?:[ \t]+(?:Post\s*Code|Postcode|PIN\s*Code|Pincode|County|Country)\b|\t|[.;\n…]+|$))"
+            # Labelled Indian PIN / postal / ZIP codes
+            r"|(?i:\b(?:pin(?:\s*code)?|postal\s*code|zip(?:\s*code)?)\b[ \t]*[:\-–]?[ \t]*)([1-8]\d{2}[ \t]?\d{3}|\d{5}(?:-\d{4})?)(?![\w-])"
+            # Indian / international structured addresses (H.No., Plot No., Sector, Phase, Nagar, Marg, etc.)
+            r"|\b(?:(?:H\.?\s*No\.?|House\s+No\.?|Door\s+No\.?|D\.?\s*No\.?|Plot\s+No\.?|Survey\s+No\.?|Khasra\s+No\.?|Block|Sector|Phase|Pocket|Ward)\s*[A-Za-z0-9][A-Za-z0-9/\-]*|[A-Z]-\d{1,4}[A-Za-z]?|\d{1,4}[A-Za-z]?/\d{1,4}[A-Za-z]?|\d{1,4}-\d{1,4}-\d{1,5})"
+            r"(?:[ \t]*,[ \t]*[A-Za-z0-9][A-Za-z0-9\s.'&-]{1,40}){0,4}"
+            r"[ \t]*,[ \t]*[A-Za-z][A-Za-z\s.'&-]{1,35}\b(?:Nagar|Colony|Marg|Path|Chowk|Vihar|Enclave|Layout|Extension|Extn\.?|Puram|Bagh|Ganj|Bazar|Bazaar|Mohalla|Gali|Peth|Cross|Main|Sector|Phase|Road|Rd\.?|Street|St\.?|Avenue|Ave\.?|Lane|Ln\.?|Hills?|Residency|Heights|Towers?|Apartments?|Society|Complex)\b"
+            r"(?:[ \t]*,[ \t]*[A-Za-z][A-Za-z\s.'&]{0,34}[A-Za-z.]){0,3}(?:(?:[ \t]*[-–,:][ \t]*|[ \t]+)[1-8]\d{2}[ \t]?\d{3})?(?![\w-])"
+            # Unlabelled Indian address clauses anchored by a comma-separated locality/city + 6-digit PIN code
+            r"|\b(?:(?:H\.?\s*No\.?|House\s+No\.?|Door\s+No\.?|Plot\s+No\.?|Flat(?:\s+No\.?)?|Block|Sector|Phase|[A-Z]-\d{1,4}|\d{1,4}[A-Za-z]?[/-]?\d{0,4}[A-Za-z]?)[ \t]*[A-Za-z0-9][A-Za-z0-9\s.'&-]{0,35},[ \t]*)"
+            r"(?:[A-Za-z0-9][A-Za-z0-9\s.'&-]{1,35},[ \t]*){0,4}"
+            r"[A-Za-z][A-Za-z\s.]{2,30}(?:[ \t]*[,:\-–][ \t]*|[ \t]+)[1-8]\d{2}[ \t]?\d{3}(?![\w-])"
+            # Standalone Indian locality/road token with building/sector number (e.g. "14 MG Marg, Prayagraj" or "Sector 18, Noida")
+            r"|\b(?:(?:Sector|Phase|Block|Plot)\s+\d{1,3}[A-Za-z]?[ \t]*,[ \t]*[A-Za-z][A-Za-z\s.]{2,30}|\d{1,4}[A-Za-z]?\s+(?:[A-Z][A-Za-z.]*\s+){1,3}(?:Marg|Path|Nagar|Colony|Vihar|Enclave|Layout|Puram|Bagh|Ganj|Chowk|Cross|Main)(?:[ \t]*,[ \t]*[A-Za-z][A-Za-z\s.]{2,30})?)(?:[ \t]*[-–,][ \t]*[1-8]\d{2}[ \t]?\d{3})?(?![\w-])"
         ),
         "label": "Street Address",
     },
@@ -403,8 +417,9 @@ _NAME = NAME_TOKEN
 _NAME_SEQ = rf"{_NAME}(?:[ \t]+(?:{PARTICLE_RE}[ \t]+)*{_NAME}){{0,2}}"
 
 # Honorific + name: "Mrs Patel", "Dr Anne-Marie O'Neill", "Ms Ní Bhriain", "Mr van der Berg"
+# Guard "Master" against contract/business phrases ("Master Services Agreement", "Master Key", etc.)
 PERSON_TITLES_REGEX = re.compile(
-    rf"\b(?:Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Prof\.?|Lord|Lady|Sir|Dame|Justice|Judge|Baroness|Master|Hon\.?)[ \t]+(?:{PARTICLE_RE}[ \t]+)*{_NAME_SEQ}(?!\w)"
+    rf"\b(?:Mr\.?|Mrs\.?|Ms\.?|Miss|Dr\.?|Prof\.?|Lord|Lady|Sir|Dame|Justice|Judge|Baroness|Hon\.?|Master(?![ \t]+(?:Services?|Agreement|Contract|Subscription|Framework|Template|Key|Plan|File|List|Record|Copy|Data|Database|Degree|Thesis|Card|Account|Licen[cs]e|Policy|Schedule|Order|Document|Deed|Lease|Trust|Fund|Class|Series|Edition|Build|Branch|Node|Server|Password|Token)\b))[ \t]+(?:{PARTICLE_RE}[ \t]+)*{_NAME_SEQ}(?!\w)"
 )
 
 # A deceased person: "the late Margaret Anne Foster", "Deceased: John Smith", "John Smith (deceased)".
@@ -422,7 +437,7 @@ SURNAME_FIRST_REGEX = re.compile(rf"\b([A-ZÀ-Þ]{{2,}}(?:[-'’][A-ZÀ-Þ]{{2,}
 
 # Company & organisation names ending in a legal/organisational suffix
 COMPANY_REGEX = re.compile(
-    r"\b(?!(?:UK\s+)?National\s+Insurance)(?:(?:[A-Z][A-Za-z0-9'.-]+|&|\([A-Z][A-Za-z0-9 '&.-]*\))[ \t]+){1,5}(?:LLP|Ltd\.?|LTD|Limited|LIMITED|PLC|plc|LLC|Inc\.?|Corp\.?|Corporation|Holdings|Partners|Chambers|Solicitors|Law\s+Firm|Assurance|Insurance|Group|School|Primary\s+School|Secondary\s+School|Academy|College|University|Hospital|Clinic|Care\s+Home|Council|Association|Agency|Trust|Foundation|Centre|Center|Factory|Systems)\b"
+    r"\b(?!(?:(?:UK|Client|Employee|Applicant|Claimant|Respondent|Personal)\s+)?National\s+Insurance)(?:(?:[A-Z][A-Za-z0-9'.-]+|&|\([A-Z][A-Za-z0-9 '&.-]*\))[ \t]+){1,5}(?:LLP|Ltd\.?|LTD|Limited|LIMITED|PLC|plc|LLC|Inc\.?|Corp\.?|Corporation|Holdings|Partners|Chambers|Solicitors|Law\s+Firm|Assurance|Insurance|Group|School|Primary\s+School|Secondary\s+School|Academy|College|University|Hospital|Clinic|Care\s+Home|Council|Association|Agency|Trust|Foundation|Centre|Center|Factory|Systems)\b"
 )
 
 # Major UK banks (public institutions; masked because they reveal where a client banks)

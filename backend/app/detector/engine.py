@@ -767,9 +767,24 @@ class DetectionEngine:
     def _drop_public(cands: List[DetectedEntity], public: Dict[str, List[Tuple[int, int]]], ner_ids: Set[str]) -> List[DetectedEntity]:
         """
         NER guesses and organisation patterns that touch a public legal reference are dropped
-        ('EC' inside 'Directive 95/46/EC'). Structured values are never dropped. Rule-based person
+        ('EC' inside 'Directive 95/46/EC'). Structured values are never dropped, except URLs
+        pointing strictly to public statutory/government/regulator domains. Rule-based person
         matches (honorifics, roles) are dropped only when wholly inside a public span.
         """
+        _public_url_re = re.compile(
+            r"^https?://(?:[\w-]+\.)*(?:"
+            r"gov\.uk|gov|judiciary\.uk|parliament\.uk|supremecourt\.uk|"
+            r"legislation\.gov\.uk|ico\.org\.uk|sra\.org\.uk|lawsociety\.org\.uk|"
+            r"fca\.org\.uk|acas\.org\.uk|bailii\.org|curia\.europa\.eu|eur-lex\.europa\.eu"
+            r")(?::\d+)?(?:/|$|\?|#)",
+            re.IGNORECASE,
+        )
+        kept: List[DetectedEntity] = []
+        for c in cands:
+            if c.type == "ONLINE_ID" and _public_url_re.match(c.text.strip()):
+                continue
+            kept.append(c)
+        cands = kept
         kept = []
         for c in cands:
             spans = public.get(c.block_id, [])
