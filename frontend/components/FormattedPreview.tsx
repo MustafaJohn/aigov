@@ -20,7 +20,7 @@ export const FormattedPreview: React.FC<FormattedPreviewProps> = ({
   blocks,
   entities,
   includeHidden = false,
-  className = 'h-[72vh] w-full rounded-md border border-line bg-surface',
+  className = 'h-[72vh] w-full rounded-lg border border-line bg-surface shadow-raise',
 }) => {
   const [preview, setPreview] = useState<{ kind: 'pdf'; url: string } | { kind: 'html'; html: string } | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Download, Plus, Search, Trash2 } from 'lucide-react';
 import { CustomAnnotationCategory, DetectedEntity, GDPRCategory } from '../lib/types';
-import { downloadTextFile, GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
+import { buildEntitiesCSV, downloadTextFile, getEntityGDPRCategory } from '../lib/restore';
 import { Badge, Button, cx, GDPR_FILTER_OPTIONS, GdprBadge, IconButton, inputClass, MANUAL_TYPES, Token, typeLabel } from './ui';
 
 interface EntityDatabaseTableProps {
@@ -51,23 +51,12 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['Entity ID', 'Original Text', 'Type', 'GDPR Classification', 'Placeholder Token', 'Status', 'Origin'];
-    const rows = entities.map((e) => [
-      e.id,
-      `"${e.text.replace(/"/g, '""')}"`,
-      e.type,
-      GDPR_CATEGORY_META[getEntityGDPRCategory(e)].shortLabel,
-      e.placeholder,
-      e.is_active ? 'Active' : 'Unhighlighted',
-      e.is_manual ? 'Manual' : 'Auto',
-    ]);
-    const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    downloadTextFile(csvContent, 'pii-entities-database.csv');
+    downloadTextFile(buildEntitiesCSV(entities), 'detected-items.csv');
   };
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-64">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
@@ -81,7 +70,7 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
             />
           </div>
           <select
-            aria-label="Show GDPR tier"
+            aria-label="Filter by data category"
             value={selectedGdpr}
             onChange={(e) => setSelectedGdpr(e.target.value as 'ALL' | GDPRCategory)}
             className={cx(inputClass, 'h-9 w-auto')}
@@ -93,12 +82,12 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
             ))}
           </select>
           <select
-            aria-label="Show type"
+            aria-label="Filter by type"
             value={selectedType}
             onChange={(e) => setSelectedType(e.target.value)}
             className={cx(inputClass, 'h-9 w-auto')}
           >
-            <option value="ALL">All types ({entities.length})</option>
+            <option value="ALL">All types</option>
             {types.map((t) => (
               <option key={t} value={t}>
                 {typeLabel(t)}
@@ -163,16 +152,16 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                   Type
                 </th>
                 <th scope="col" className="px-4 py-2.5 font-medium">
-                  GDPR tier
+                  Category
                 </th>
                 <th scope="col" className="px-4 py-2.5 font-medium">
-                  Becomes
+                  Placeholder
                 </th>
                 <th scope="col" className="px-4 py-2.5 text-right font-medium">
                   Confidence
                 </th>
                 <th scope="col" className="px-4 py-2.5 font-medium">
-                  Source
+                  Origin
                 </th>
                 <th scope="col" className="w-14 px-4 py-2.5">
                   <span className="sr-only">Remove</span>
@@ -203,14 +192,14 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
                     </td>
                     <td className="px-4 py-2 text-muted">{typeLabel(ent.type)}</td>
                     <td className="px-4 py-2">
-                      <GdprBadge entity={ent} />
+                      <GdprBadge entity={ent} quietDefault />
                     </td>
                     <td className="px-4 py-2">
-                      {ent.is_active ? <Token>{ent.placeholder}</Token> : <span className="text-xs font-medium text-caution">sent as written</span>}
+                      {ent.is_active ? <Token>{ent.placeholder}</Token> : <span className="text-xs font-medium text-caution">Unmasked</span>}
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums text-muted">{(ent.confidence * 100).toFixed(0)}%</td>
-                    <td className="px-4 py-2">
-                      {ent.is_manual ? <Badge tone="manual">Added by you</Badge> : <Badge>Detected</Badge>}
+                    <td className="px-4 py-2 text-xs text-muted">
+                      {ent.is_manual ? <Badge tone="manual">Manual</Badge> : 'Detected'}
                     </td>
                     <td className="px-4 py-2 text-right">
                       <IconButton
@@ -227,17 +216,13 @@ export const EntityDatabaseTable: React.FC<EntityDatabaseTableProps> = ({
             </tbody>
           </table>
         </div>
-        <p className="flex flex-wrap justify-between gap-2 border-t border-line bg-vellum px-4 py-2.5 text-xs text-muted">
-          <span>
-            Showing <strong className="font-semibold text-ink">{filtered.length}</strong> of{' '}
-            <strong className="font-semibold text-ink">{entities.length}</strong>
+        <div className="flex flex-wrap justify-between gap-2 border-t border-line bg-vellum px-4 py-2 text-xs text-muted">
+          <span className="tabular-nums">
+            Showing <strong className="font-medium text-ink">{filtered.length}</strong> of {entities.length}
           </span>
-          <span>{entities.filter((e) => e.is_active).length} masked</span>
-        </p>
+          <span>CSV exports include original personal data.</span>
+        </div>
       </div>
-      <p className="text-xs text-muted">
-        The CSV export contains original personal data. Keep it inside the firm&rsquo;s systems.
-      </p>
     </div>
   );
 };

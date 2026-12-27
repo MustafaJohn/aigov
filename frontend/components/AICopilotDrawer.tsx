@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Check, Copy, Download, Loader2, Lock, MessageSquareText, NotebookPen, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { Check, Copy, Download, Loader2, Lock, MessageSquareText, NotebookPen, RotateCcw, Send, X } from 'lucide-react';
 import { AIChatMessage, AIOptionInfo, AIOptionsResponse, AITier, DetectedEntity, LegalNote, PracticeArea, PromptCategory, SelfPromptAction } from '../lib/types';
 import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
 import { downloadTextFile, restoreProtectedText } from '../lib/restore';
-import { Badge, cx, IconButton, inputClass } from './ui';
+import { cx, IconButton, inputClass, Segmented } from './ui';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 /** Message ids are created in event handlers, never during render. */
 const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;
@@ -172,7 +172,6 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
           <h2 id="ai-drawer-title" className="text-[15px] font-semibold text-ink">
             Quick ask
           </h2>
-          <Badge tone="seal">Masked text only</Badge>
         </div>
         <div className="flex items-center gap-0.5">
           {messages.length > 0 && (
@@ -233,23 +232,16 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
               ))}
             </select>
           </div>
-          <div role="radiogroup" aria-label="Task type" className="flex flex-wrap gap-1">
-            {(['All', ...PROMPT_CATEGORIES] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                role="radio"
-                aria-checked={selectedCategory === cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={cx(
-                  'rounded-full border px-2 py-0.5 text-xs font-medium transition-colors',
-                  selectedCategory === cat ? 'border-brand bg-brand text-white' : 'border-line bg-surface text-muted hover:bg-vellum hover:text-ink'
-                )}
-              >
-                {cat === 'Document Understanding' ? 'Understanding' : cat === 'Drafting Assistance' ? 'Drafting' : cat}
-              </button>
-            ))}
-          </div>
+          <Segmented<'All' | PromptCategory>
+            label="Task type"
+            size="xs"
+            value={selectedCategory}
+            onChange={setSelectedCategory}
+            options={(['All', ...PROMPT_CATEGORIES] as const).map((cat) => ({
+              value: cat,
+              label: cat === 'Document Understanding' ? 'Summary' : cat === 'Drafting Assistance' ? 'Drafting' : cat === 'Legal Analysis' ? 'Analysis' : cat,
+            }))}
+          />
           <ul className="grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto" aria-label="Task presets">
             {presets.map((sp) => {
               const isPreviewed = customInput === sp.prompt;
@@ -262,17 +254,12 @@ export const AICopilotDrawer: React.FC<AICopilotDrawerProps> = ({
                     aria-pressed={isPreviewed}
                     title={sp.description}
                     className={cx(
-                      'h-full w-full rounded-md border px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                      isPreviewed ? 'border-brand bg-brand-tint ring-1 ring-brand' : 'border-line hover:border-line-strong hover:bg-vellum'
+                      'h-full w-full rounded-md border px-2.5 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50',
+                      isPreviewed ? 'border-brand bg-brand-tint shadow-[inset_0_0_0_1px_var(--color-brand)]' : 'border-line hover:border-line-strong hover:bg-vellum'
                     )}
                   >
-                    <span className="flex items-center gap-1 truncate text-[13px] font-medium text-ink">
-                      <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-brand" />
-                      <span className="truncate">{sp.title}</span>
-                    </span>
-                    <span className="block truncate text-[11px] text-muted">
-                      {sp.source === 'contextual' ? `Suggested · ${sp.badge}` : sp.badge}
-                    </span>
+                    <span className="block truncate text-[13px] font-medium text-ink">{sp.title}</span>
+                    <span className="block truncate text-[11px] text-muted">{sp.badge}</span>
                   </button>
                 </li>
               );

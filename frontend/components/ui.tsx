@@ -11,6 +11,7 @@ import { DetectedEntity, GDPRCategory } from '../lib/types';
 import { GDPR_CATEGORY_META, getEntityGDPRCategory } from '../lib/restore';
 
 export type View = 'intake' | 'review' | 'redacted_only' | 'ai' | 'notes' | 'database';
+export type GateState = 'blocked' | 'review' | 'clear';
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
@@ -436,9 +437,22 @@ const GDPR_TONE: Record<GDPRCategory, Tone> = {
   CUSTOM: 'manual',
 };
 
-export function GdprBadge({ entity }: { entity: Pick<DetectedEntity, 'type' | 'gdpr_category'> }) {
+export function GdprBadge({
+  entity,
+  quietDefault = false,
+}: {
+  entity: Pick<DetectedEntity, 'type' | 'gdpr_category'>;
+  quietDefault?: boolean;
+}) {
   const category = getEntityGDPRCategory(entity);
   const meta = GDPR_CATEGORY_META[category];
+  if (quietDefault && (category === 'ORDINARY_PERSONAL' || category === 'CORPORATE_BUSINESS')) {
+    return (
+      <span className="text-xs text-muted whitespace-nowrap" title={meta.label}>
+        {meta.shortLabel}
+      </span>
+    );
+  }
   return (
     <Badge tone={GDPR_TONE[category]}>
       <span title={meta.label}>{meta.shortLabel}</span>
