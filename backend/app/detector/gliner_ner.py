@@ -57,6 +57,42 @@ _GENERIC_NOUN_PERSONS = {
     "buyer", "landlord", "tenant", "executor", "trustee", "beneficiary",
     "centres", "centre", "center", "centers",
 }
+_GENERIC_NOUN_ORGS = {
+    "company", "the company", "supplier", "the supplier", "buyer", "the buyer",
+    "seller", "the seller", "client", "the client", "employer", "the employer",
+    "employee", "the employee", "landlord", "the landlord", "tenant", "the tenant",
+    "customer", "the customer", "vendor", "the vendor", "contractor", "the contractor",
+    "consultant", "the consultant", "agreement", "the agreement", "party", "parties",
+    "both parties", "provider", "the provider", "service provider", "recipient",
+    "the recipient", "controller", "the controller", "processor", "the processor",
+    "borrower", "the borrower", "lender", "the lender", "guarantor", "the guarantor",
+    "issuer", "the issuer", "investor", "the investor", "licensor", "the licensor",
+    "licensee", "the licensee", "assignor", "the assignor", "assignee", "the assignee",
+    "firm", "the firm", "court", "courts", "tribunal", "government", "state",
+    "parliament", "police", "crown", "the crown",
+}
+_PUBLIC_REGULATOR_ACRONYMS = {
+    "sra", "ico", "fca", "pra", "bsb", "lsb", "hmrc", "dwp", "dvla",
+    "acas", "cqc", "cma", "ofcom", "ofgem", "ofsted", "nhs", "dbs",
+}
+_GENERIC_SPECIAL_CATEGORY_TERMS = {
+    # Generic abstract health words (specific diagnoses like "type 2 diabetes" stay masked)
+    "illness", "disease", "injury", "injuries", "bodily injury", "medical",
+    "medical condition", "medical expenses", "health", "health condition",
+    "disability", "sickness", "condition", "treatment", "medication",
+    "symptom", "symptoms", "allergy", "allergies", "mental health", "physical health",
+    # Generic abstract Art. 9 words (specific bodies like "Unite the Union" stay masked)
+    "trade union", "trade union action", "union", "strike", "religion",
+    "religious belief", "religious beliefs", "philosophical belief", "philosophical beliefs",
+    "political opinion", "political opinions", "race", "ethnicity", "ethnic origin",
+    "sexual orientation", "sex life", "faith", "belief", "beliefs",
+    # Generic abstract Art. 10 boilerplate nouns (regex still catches "convicted of fraud", etc.)
+    "criminal offence", "criminal offense", "offence", "offense", "crime",
+    "criminal", "criminal record", "criminal conviction", "conviction",
+    "sentence", "sentencing", "investigation", "regulatory investigation",
+    "breach", "material breach", "misconduct", "wrongdoing", "allegation",
+    "alleged offence", "fraud", "bribery", "war",
+}
 _ALL_CAPS_SEQ_RE = re.compile(r"\b[A-Z]{2,}(?:[ \t]+[A-Z]{2,}){1,}\b")
 
 
@@ -149,12 +185,12 @@ def build_label_config(cfg: GLiNERConfig) -> Tuple[Dict[str, str], Dict[str, flo
     }
     min_scores: Dict[str, float] = {
         "person": bt,
-        "organisation": max(bt, 0.55),
+        "organisation": max(bt, 0.60),
         "address": max(bt, 0.55),
         "location": max(bt, 0.55),
-        "health condition": max(bt, 0.70),
-        "trade union": max(bt, 0.70),
-        "criminal offence": max(bt, 0.75),
+        "health condition": max(bt, 0.72),
+        "trade union": max(bt, 0.72),
+        "criminal offence": max(bt, 0.78),
     }
     if cfg.include_job_titles:
         label_map["job title"] = "PERSONAL_ATTRIBUTE"
@@ -447,6 +483,9 @@ class GLiNERExtractor:
                             if street_suffix_re.search(clean) or "national insurance" in low:
                                 dropped_noise += 1
                                 continue
+                            if low in _GENERIC_NOUN_ORGS or low in _PUBLIC_REGULATOR_ACRONYMS:
+                                dropped_noise += 1
+                                continue
                             if clean.islower() and score < 0.70:
                                 dropped_noise += 1
                                 continue
@@ -465,6 +504,9 @@ class GLiNERExtractor:
                                 tier = "confident" if score >= 0.65 else "uncertain"
                                 cand = _make_entity(bid, cs, ce, clean, "ORGANISATION", round(score, 3), tier)
                         elif mapped in ("PHYSICAL_ADDRESS", "PERSONAL_ATTRIBUTE", "HEALTH_DATA", "SPECIAL_CATEGORY", "CRIMINAL_DATA"):
+                            if mapped in ("HEALTH_DATA", "SPECIAL_CATEGORY", "CRIMINAL_DATA") and low in _GENERIC_SPECIAL_CATEGORY_TERMS:
+                                dropped_noise += 1
+                                continue
                             tier = "uncertain" if (raw_label == "location" or score < 0.75) else "confident"
                             cand = _make_entity(bid, cs, ce, clean, mapped, round(score, 3), tier)
 

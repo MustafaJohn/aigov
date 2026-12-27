@@ -443,6 +443,53 @@ def test_dbs_form_docx_end_to_end():
     assert any("Ms [x]" in b.text and "Mr   [ ]" in b.text for b in ir.blocks)
 
 
+def test_indian_addresses_and_pin_codes():
+    text = (
+        "Residential details (synthetic):\n"
+        "Address 1: H.No. 12-3-456, Banjara Hills, Hyderabad - 500034.\n"
+        "Address 2: Plot No. 14, Sector 18, Gurugram, 122015.\n"
+        "Address 3: B-204, Shanti Nagar, Andheri West, Mumbai 400053.\n"
+        "Address 4: 42/3, 4th Cross, Indiranagar, Bengaluru, 560038.\n"
+        "Address 5: 14 MG Marg, Prayagraj 211001.\n"
+        "Address 6: PIN Code: 110001.\n"
+        "Order total is 125000 units and invoice number is 400053."
+    )
+    ir = intake_file("indian_addresses.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    addrs = [e.text for e in det.entities if e.type == "PHYSICAL_ADDRESS"]
+    joined = " | ".join(addrs)
+    for expected in ("500034", "122015", "400053", "560038", "211001", "110001"):
+        assert expected in joined, f"Missing Indian address/PIN {expected!r} in {addrs}"
+    assert "Banjara Hills" in joined
+    assert "Shanti Nagar" in joined
+    assert "MG Marg" in joined
+    assert "125000" not in joined, f"Bare quantity 125000 falsely masked as address: {addrs}"
+
+
+def test_commercial_boilerplate_and_public_urls_not_masked():
+    text = (
+        "Standard Commercial Terms\n"
+        "1. 'Agreement' means this Master Services Agreement. 'Company' means the Company.\n"
+        "2. Force Majeure covers illness, strike, trade union action, war, fraud, or criminal offence.\n"
+        "3. Comply with SRA guidance and https://ico.org.uk/for-organisations/ and https://www.gov.uk/guidance.\n"
+        "4. Contact Master Arthur Pendelton at https://personal-portfolio.example.com for details.\n"
+        "5. Client was diagnosed with type 2 diabetes and convicted of fraud in 2024."
+    )
+    ir = intake_file("boilerplate_precision.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    texts = {e.text for e in det.entities}
+    assert "Agreement" not in texts
+    assert "Master Services Agreement" not in texts
+    assert "the Company" not in texts
+    assert "SRA" not in texts
+    assert not any("ico.org.uk" in t or "gov.uk" in t for t in texts)
+    # Real PII must still be masked!
+    assert "Master Arthur Pendelton" in texts
+    assert any("personal-portfolio.example.com" in t for t in texts)
+    assert any("type 2 diabetes" in t for t in texts)
+    assert any("fraud" in t for t in texts)
+
+
 if __name__ == "__main__":
     print("=" * 70)
     print("RUNNING DETECTION REGRESSION SUITE")
@@ -480,6 +527,8 @@ if __name__ == "__main__":
     test_cross_block_passport_and_issue_date()
     test_docx_checkbox_glyph_normalization()
     test_dbs_form_docx_end_to_end()
+    test_indian_addresses_and_pin_codes()
+    test_commercial_boilerplate_and_public_urls_not_masked()
     print("=" * 70)
     print("ALL DETECTION REGRESSION SUITE CASES PASSED!")
     print("=" * 70)

@@ -4,6 +4,27 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-28] - Add Indian address/PIN detection and tune over-masking precision (Amaan)
+- **Decision:** Expanded `PHYSICAL_ADDRESS` for Indian/international structured addresses and PIN codes, and added strictly algorithmic over-masking filters in `patterns.py`, `gliner_ner.py`, and `engine.py` (zero hardcoded client names, zero schema/frontend changes).
+- **Reason:** Lawyer testing reported (1) Indian addresses detected inconsistently across documents (`patterns.py` only covered UK postcodes/street suffixes and `gliner_ner.py` sets `EMIT_LOCATIONS = False`) and (2) non-private boilerplate/regulatory/defined-term phrases flagged across documents (confirmed in live Cloud Run logs and a zero-PII commercial boilerplate check: `Agreement`, `Master Services Agreement`, `the Company`, `SRA`, `Client National Insurance`, `illness`, `criminal offence`, `ico.org.uk`).
+- **Key Changes:**
+  - `backend/app/detector/patterns.py`: Added Indian/international address labels (`district`, `taluk`, `tehsil`, `state`), labelled PIN/postal/ZIP codes (`[1-8]\d{2}\s?\d{3}` / 5-digit ZIP), structured Indian prefixes (`H.No.`, `Plot No.`, `Sector`, `Phase`, `B-204`, `42/3`) + locality/road tokens (`Nagar`, `Colony`, `Marg`, `Path`, `Chowk`, `Vihar`, `Enclave`, `Layout`, `Cross`, `Main`, etc.), and comma-separated 6-digit PIN-anchored clauses; guarded `Master` in `PERSON_TITLES_REGEX` against contract/business nouns (`Master Services Agreement`, `Master Key`, etc.); broadened `National Insurance` negative lookahead in `COMPANY_REGEX` (fixes `Client National Insurance`).
+  - `backend/app/detector/gliner_ner.py`: Added `_GENERIC_NOUN_ORGS` (`the Company`, `the Supplier`, `the Agreement`, etc.), `_PUBLIC_REGULATOR_ACRONYMS` (`SRA`, `ICO`, `FCA`, `HMRC`, etc.), and `_GENERIC_SPECIAL_CATEGORY_TERMS` (bare abstract boilerplate words like `illness`, `trade union action`, `criminal offence` — specific diagnoses/offences/bodies remain masked); raised `organisation` threshold `0.55 → 0.60`, `health condition`/`trade union` `0.70 → 0.72`, `criminal offence` `0.75 → 0.78`.
+  - `backend/app/detector/engine.py`: In `_drop_public`, skipped `ONLINE_ID` URLs hosted strictly on public government/statutory/regulator domains (`.gov.uk`, `ico.org.uk`, `sra.org.uk`, `legislation.gov.uk`, `bailii.org`, etc.) while keeping personal/client URLs masked.
+  - `tests/test_detection_regressions.py`: Added `test_indian_addresses_and_pin_codes()` and `test_commercial_boilerplate_and_public_urls_not_masked()`.
+- **Verification:**
+  - Zero-PII commercial boilerplate check: **6 → 0** false positives.
+  - `detection_cases.py` (GLiNER): over-masks **4 → 2** (no new misses).
+  - `tests/test_detection_regressions.py`: all passed.
+  - `tests/test_gliner_ner.py`: passed (`ALL GLINER UNIT TESTS PASSED!`).
+  - `tests/test_gdpr_personal_data.py`: **10/10** passed.
+  - `tests/test_reviewer_fixes.py`: **42/42** passed.
+  - `tests/test_lawyer_feedback_detection.py`: **8/8** passed.
+  - `tests/eval.py` (`rules`): **105/105 (100.0% recall, 100.0% precision, 0 FP, outbound gate PASS)**.
+  - `tests/eval.py` (`gliner`): **105/105 (100.0% recall, 100.0% precision, 0 FP, outbound gate PASS)**.
+
+---
+
 ## [2026-12-28] - Fix Render / Cloud Run compatibility for f31807a without removing new frontend features (Amaan)
 - **Decision:** Kept all files from `f31807a` (`frontend/app/api/**`, `frontend/lib/server/**`, root `package.json`, `.env.example`, and the 5 new npm dependencies) and applied only the minimal changes needed for clean builds and startup on Render, Cloud Run, and locally.
 - **Reason:** `f31807a` added 5 dependencies (`docx`, `jszip`, `pdf-lib`, `unpdf`, `xlsx`) without updating `frontend/package-lock.json`, hardcoded `-p 3000` in `start` (breaking `$PORT` binding on Render/Cloud Run), added `output: "standalone"` (conflicting with `next start`), and dropped `NEXT_PUBLIC_API_URL` in favor of `NEXT_PUBLIC_BACKEND_URL || ''`.
