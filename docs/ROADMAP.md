@@ -49,11 +49,11 @@ This document tracks the remaining MVP deliverables and post-MVP enhancements ga
 
 ### 8. Rich / Layout-Preserving Document Viewer
 - **Labels:** `enhancement`, `frontend`, `ux`
-- **Summary:** Upgrade the document viewing canvas from linear plain-text blocks to a layout-preserving viewer closer to the original Word/PDF formatting, font hierarchy, spacing, and readability.
+- **Summary:** Upgrade the document viewing canvas from linear plain-text blocks to a layout-preserving viewer closer to the original Word/PDF formatting, font hierarchy, spacing, and readability (note: `FormattedPreview.tsx` and `/api/documents/preview` now provide in-place redacted preview for PDF/DOCX/XLSX).
 
 ### 9. PDF Loading & OCR Performance Optimisation
 - **Labels:** `enhancement`, `backend`, `performance`
-- **Summary:** Profile and reduce PDF parsing/OCR latency so PDF uploads load closer to `.docx` speeds while staying within the 512 MB RAM ceiling.
+- **Summary:** Profile and reduce PDF parsing/OCR latency so PDF uploads load closer to `.docx` speeds while staying comfortably within the Cloud Run `legal-backend` sizing (`2 vCPU / 4 GiB`, ~2.19 GiB peak startup with GLiNER ONNX).
 
 ### 10. Document Version Comparison
 - **Labels:** `enhancement`, `feature`

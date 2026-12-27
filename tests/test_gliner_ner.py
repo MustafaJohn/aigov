@@ -178,6 +178,80 @@ def test_detect_gliner_emit_locations_opt_in():
     assert hit.type == "PHYSICAL_ADDRESS" and hit.tier == "uncertain"
 
 
+def test_lifespan_health_and_cors_env():
+    """Verify startup lifespan loads GLiNER once into app.state.ner and gliner_ner singleton, upload defaults to GLiNER, /health works, and ALLOWED_ORIGINS reads from env."""
+    import importlib
+    import types
+    from fastapi.testclient import TestClient
+    import app.detector.gliner_ner as gliner_ner
+
+    fake_model = _FakeGLiNER([("Nadia Benali", "person", 0.96)])
+    loaded_calls = []
+
+    class _StubGLiNER:
+        @classmethod
+        def from_pretrained(cls, model_name, **kwargs):
+            loaded_calls.append((model_name, kwargs))
+            return fake_model
+
+    stub_module = types.SimpleNamespace(GLiNER=_StubGLiNER)
+    orig_extractor = gliner_ner._extractor
+    try:
+        env = {
+            "ALLOW_EXAMPLE_BACKENDS_CONFIG": "true",
+            "ALLOWED_ORIGINS": "https://app.example.com, https://staging.example.com",
+        }
+        with patch.dict(os.environ, env), patch.dict(sys.modules, {"gliner": stub_module}):
+            os.environ.pop("DETECTOR_MODE", None)
+            os.environ.pop("GLINER_MODEL", None)
+            import app.main as main_mod
+            importlib.reload(main_mod)
+
+            assert main_mod.ALLOWED_ORIGINS == ["https://app.example.com", "https://staging.example.com"]
+            with TestClient(main_mod.app) as client:
+                assert loaded_calls == [
+                    (
+                        gliner_ner.MODEL_NAME,
+                        {"load_onnx_model": True, "onnx_model_file": gliner_ner.ONNX_FILE},
+                    )
+                ]
+                assert main_mod.app.state.ner is fake_model
+                assert gliner_ner.get_gliner_extractor().model is fake_model
+                assert client.get("/health").json() == {"status": "ok"}
+                assert client.get("/api/health").status_code == 200
+                preflight = client.options(
+                    "/health",
+                    headers={
+                        "Origin": "https://app.example.com",
+                        "Access-Control-Request-Method": "GET",
+                    },
+                )
+                assert preflight.headers.get("access-control-allow-origin") == "https://app.example.com"
+                up = client.post(
+                    "/api/documents/upload",
+                    files={"file": ("note.txt", b"Please call Nadia Benali at noon.", "text/plain")},
+                )
+                assert up.status_code == 200
+                texts = {e["text"] for e in up.json()["detection"]["entities"]}
+                assert "Nadia Benali" in texts
+                assert fake_model.calls, "Default upload route should invoke GLiNER"
+
+        loaded_calls.clear()
+        with patch.dict(
+            os.environ,
+            {
+                "ALLOW_EXAMPLE_BACKENDS_CONFIG": "true",
+                "GLINER_MODEL": "urchade/gliner_medium-v2.1",
+            },
+        ), patch.dict(sys.modules, {"gliner": stub_module}):
+            import app.main as main_mod
+            importlib.reload(main_mod)
+            with TestClient(main_mod.app):
+                assert loaded_calls == [("urchade/gliner_medium-v2.1", {})]
+    finally:
+        gliner_ner._extractor = orig_extractor
+
+
 if __name__ == "__main__":
     test_collapse_ws_with_map_exact_offsets()
     test_pack_units_respects_max_chars()
@@ -185,4 +259,5 @@ if __name__ == "__main__":
     test_label_config_defaults_and_opt_in()
     test_detect_gliner_dedup_pack_noise_and_lowercase_preservation()
     test_detect_gliner_emit_locations_opt_in()
+    test_lifespan_health_and_cors_env()
     print("ALL GLINER UNIT TESTS PASSED!")

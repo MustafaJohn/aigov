@@ -1,5 +1,6 @@
 import os
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from dotenv import load_dotenv
 
@@ -24,26 +25,46 @@ from app.models import (
 from app.exporter import export_processed_document, preview_processed_document
 from app.parser.intake import intake_file
 from app.detector.engine import DetectionEngine
+from app.detector.gliner_ner import MODEL_NAME, ONNX_FILE, set_gliner_model
 from app.guard.checker import GuardEngine
 from app.source_store import store_source_document
 from app.llm.client import execute_llm_summary
 from app.llm.llm_dispatch import get_dispatcher  # DispatchError unused while private LLM NER is disabled
 from app.llm.audit import record_audit_event
 
-app = FastAPI(
-    title="LegalTech AI Governance MVP Backend",
-    version="0.1.0",
-    description="Secure, fail-safe intake, PII detection, outbound guard, and BYOK LLM proxy."
-)
-
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("aigov.api")
 
-# CORS: only the frontend origin(s) may call this API. Set ALLOWED_ORIGINS on Render as a
-# comma-separated list, e.g. "https://aigov-frontend.onrender.com". Localhost is always allowed for dev.
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    from gliner import GLiNER
+
+    model_name = os.getenv("GLINER_MODEL", "").strip() or MODEL_NAME
+    use_onnx = model_name.startswith("onnx-community/")
+    logger.info("Loading GLiNER model '%s' at startup (onnx=%s)...", model_name, use_onnx)
+    if use_onnx:
+        model = GLiNER.from_pretrained(model_name, load_onnx_model=True, onnx_model_file=ONNX_FILE)
+    else:
+        model = GLiNER.from_pretrained(model_name)
+    app.state.ner = model
+    set_gliner_model(model, model_name=model_name, use_onnx=use_onnx)
+    logger.info("GLiNER model '%s' loaded at startup.", model_name)
+    yield
+
+
+app = FastAPI(
+    title="LegalTech AI Governance MVP Backend",
+    version="0.1.0",
+    description="Secure, fail-safe intake, PII detection, outbound guard, and BYOK LLM proxy.",
+    lifespan=lifespan,
+)
+
+# CORS: only the frontend origin(s) may call this API. Set ALLOWED_ORIGINS as a
+# comma-separated list, e.g. "https://aigov-frontend.onrender.com". Defaults to localhost:3000 for dev.
 # allow_credentials is off: the API uses no cookies, and "*" with credentials is invalid anyway.
-_configured_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
-ALLOWED_ORIGINS = _configured_origins + ["http://localhost:3000", "http://127.0.0.1:3000"]
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "").strip() or "http://localhost:3000"
+ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -58,6 +79,10 @@ dispatcher = get_dispatcher()
 class IntakeResponse(BaseModel):
     ir: DocumentIR
     detection: DetectionResult
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 @app.get("/api/health")
 def health_check():
@@ -86,10 +111,10 @@ async def upload_document(
                 detection=DetectionResult(doc_id=doc_ir.doc_id, entities=[], total_entities=0)
             )
 
-        # 3. Detect sensitive items ("rules" default or "gliner" local NER).
-        detector_mode = os.getenv("DETECTOR_MODE", "rules").strip().lower()
-        if detector_mode == "gliner":
-            detection_res = detection_engine.detect_gliner(doc_ir)
+        # 3. Detect sensitive items ("gliner" local NER by default, or "rules" legacy regex + spaCy).
+        detector_mode = os.getenv("DETECTOR_MODE", "gliner").strip().lower()
+        if detector_mode == "rules":
+            detection_res = detection_engine.detect(doc_ir)
         # --- Private LLM NER disabled (replaced by DETECTOR_MODE=gliner) ---
         # elif detector_mode == "hybrid":
         #     backend_name = os.getenv("PRIVATE_DETECTION_BACKEND", "private-gcp-ollama").strip() or "private-gcp-ollama"
@@ -99,7 +124,7 @@ async def upload_document(
         #         private_backend = None
         #     detection_res = await detection_engine.detect_hybrid(doc_ir, private_backend)
         else:
-            detection_res = detection_engine.detect(doc_ir)
+            detection_res = detection_engine.detect_gliner(doc_ir)
 
         return IntakeResponse(
             ir=doc_ir,
