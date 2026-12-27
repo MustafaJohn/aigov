@@ -18,7 +18,7 @@ import { compileProtectedDocument, downloadTextFile, restoreProtectedText } from
 import { PRACTICE_AREAS, PROMPT_CATEGORIES, getLegalPromptPresets } from '../lib/prompts';
 import { Button, cx, IconButton, inputClass, ProtectedText, Segmented } from './ui';
 
-const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || '';
+const BACKEND_URL = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || '';
 
 /** Message ids are created in event handlers, never during render. */
 const newMessageId = (suffix: string) => `msg_${Date.now()}_${suffix}`;

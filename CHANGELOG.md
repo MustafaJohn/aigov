@@ -4,6 +4,22 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-28] - Fix Render / Cloud Run compatibility for f31807a without removing new frontend features (Amaan)
+- **Decision:** Kept all files from `f31807a` (`frontend/app/api/**`, `frontend/lib/server/**`, root `package.json`, `.env.example`, and the 5 new npm dependencies) and applied only the minimal changes needed for clean builds and startup on Render, Cloud Run, and locally.
+- **Reason:** `f31807a` added 5 dependencies (`docx`, `jszip`, `pdf-lib`, `unpdf`, `xlsx`) without updating `frontend/package-lock.json`, hardcoded `-p 3000` in `start` (breaking `$PORT` binding on Render/Cloud Run), added `output: "standalone"` (conflicting with `next start`), and dropped `NEXT_PUBLIC_API_URL` in favor of `NEXT_PUBLIC_BACKEND_URL || ''`.
+- **Key Changes:**
+  - `frontend/package-lock.json`: Synced with the 5 new dependencies in `frontend/package.json` (`npm --prefix frontend install --workspaces=false`).
+  - `frontend/package.json`: Changed `"start"` from `"next start -p 3000 -H 0.0.0.0"` to `"next start -H 0.0.0.0"` so Next.js respects `$PORT` (`8080` on Cloud Run, `$PORT` on Render, `3000` locally).
+  - `frontend/next.config.ts`: Removed `output: "standalone"` so `next start` works cleanly (kept `serverExternalPackages`).
+  - `frontend/app/page.tsx`, `frontend/components/AICopilotDrawer.tsx`, `frontend/components/AILegalStudio.tsx`, `frontend/lib/restore.ts`: Supported both `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_BACKEND_URL` (falling back to `''` for same-origin Next.js API routes when neither is set).
+  - `docs/DEVELOPER_GUIDE.md`: Removed the deleted `CustodyRail.tsx` entry.
+- **Verification:**
+  - `npm --prefix frontend install --workspaces=false`: succeeded (32 packages added, lockfile synced).
+  - `npm --prefix frontend run lint`: passed (0 errors, 0 warnings).
+  - `npx --prefix frontend tsc -p frontend/tsconfig.json --noEmit`: passed (0 errors).
+
+---
+
 ## [2026-12-28] - Update project documentation for Cloud Run, GLiNER default, and current architecture (Amaan)
 - **Decision:** Updated all active markdown documentation to reflect the migration from Render (512 MB free tier) to GCP Cloud Run (`europe-west2`), GLiNER (`onnx-community/gliner_medium-v2.1` FP32 ONNX) startup loading with `tesseract-ocr` in Docker, in-place export/preview, config-driven AI dispatch, and relocated `docs/` spec paths.
 - **Reason:** Documentation had drifted behind the codebase — `docs/DEVELOPER_GUIDE.md` still described the legacy Notion UI, `XXX_1`/`XYZ_2` jargon tokens, BYOK inputs, and Render free tier; `CLAUDE.md` and `.claude/skills/start-task/SKILL.md` had stale root-level spec links; `docs/ROADMAP.md` and `docs/private-llm-deployment.md` still referenced Render / 512 MB limits.
