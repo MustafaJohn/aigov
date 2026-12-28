@@ -4,6 +4,26 @@ A high-level record of architectural decisions, customer feedback fixes, and del
 
 ---
 
+## [2026-12-29] - Fix 861294a regressions and harden financial/ID detection & checksums (Amaan)
+- **Decision:** Fixed the regressions introduced by `861294a` (Passport regex truncation, `package.json` workspaces, `next.config.ts` standalone output, `next-env.d.ts` dev path, and outbound guard false-blocks), fixed concrete regex/validator bugs across Python and TypeScript, added checksum-backed validation (NHS Mod-11, Aadhaar Verhoeff, ICAO Doc 9303 MRZ, Gregorian calendar dates), added multi-column table header→value mapping, and synced `backend/app/detector/*` with `frontend/lib/server/*`.
+- **Reason:** Code review of `861294a` showed `test_cross_block_passport_and_issue_date` failing, `ROUTING_CODE` swallowing newlines and dropping subsequent BSB codes, `ACCOUNT_NUMBER` missing `20-45-67 / 12345678` separators, `REFERENCE` colliding inside valid EU IBANs and false-blocking ordinary legal prompts (`National 2024`, `Entry 123`, `Title 2024`, `Effective date: 1 Jan 2025`), `_cross_block_id` bypassing validators, and config regressions reverting `4a49fdd`/`1c56e49`.
+- **Key Changes:**
+  - `package.json`, `frontend/next.config.ts`, `frontend/next-env.d.ts`: Removed `"workspaces": ["frontend"]` and `output: "standalone"`, and restored `./.next/types/*` imports.
+  - `backend/app/detector/patterns.py` & `frontend/lib/server/patterns.ts`:
+    - Added `nhs_mod11_ok`, `verhoeff_ok`, `mrz_check_digits_ok`, `valid_calendar_date`, and `strong_structured_confidence` (assigning `1.0` only when checksum/strict validation holds, `0.92`/`0.94` for shape-only labelled matches).
+    - Fixed `ROUTING_CODE` to stay single-line (`[ \t]`), fixed `ACCOUNT_NUMBER` sort-code separators (`/`, `|`, `-`, `,`) + BACS/CHAPS/FPS/transfer rows + digits-only `ending in` capture, added masked `CREDIT_CARD` tails, restored `PASSPORT`/`DRIVING_LICENCE` parenthetical notes up to 160 chars, removed the `_validate_iban` length tautology, tightened unlabelled `SWIFT_BIC` (`EXEMPLARXXX` rejected) and unlabelled `REFERENCE` prefixes (`ISO2700100` rejected).
+    - Split `REFERENCE` into unambiguous ID labels/acronyms vs ambiguous single prose words requiring explicit ID suffix or delimiter; added unlabelled UK electricity MPAN S-line (`S 01 801 004 12 0003 1234 567`), Mod-11 NHS numbers, Verhoeff Aadhaar, and negative lookbehind preventing IBAN collisions.
+  - `backend/app/detector/engine.py` & `frontend/lib/server/detector.ts`: Validated `_cross_block_id` candidates with pattern validators, added `_table_row_ids` / `tableRowEntities` for 2–8 column header→value table rows, added financial/ID labels to `LABEL_WORDS` (stopping spaCy `ORGANISATION` bleed on `IBAN`, `D.O.B.`, etc.), synced `ROLE_PREFIX_REGEX` (removing `|` so pipe headers aren't misread as `PERSON` and skipping all-`LABEL_WORDS` spans) and `NON_PERSON_ROLE_WORDS`, and prioritized specific structured types ahead of generic `REFERENCE` in overlap resolution.
+  - `backend/app/guard/checker.py` & `frontend/lib/server/guard.ts`: Removed `DOCUMENT_DATE` from blind regex `GUARDED_PATTERNS` so generic prompt dates aren't false-blocked (while `DATE_OF_BIRTH` and detected document dates remain strictly blocked).
+  - `tests/test_detection_regressions.py`: Added `test_financial_ids_checksums_and_table_rows()` and `test_guard_does_not_false_block_legal_prompts()`.
+- **Verification:**
+  - `tests/test_detection_regressions.py`: all cases + new financial/table/guard tests passed.
+  - `tests/eval.py` (`rules` and `gliner`): **105/105 (100.0% recall, 100.0% precision, 0 FP, outbound gate PASS)**.
+  - `tests/test_gdpr_personal_data.py` (10/10), `tests/test_reviewer_fixes.py` (42/42), `tests/test_lawyer_feedback_detection.py` (8/8), `tests/test_gliner_ner.py`, `tests/test_document_export.py` (6/6): all passed.
+  - `frontend/`: `npm run lint` and `npx tsc --noEmit` passed (0 errors, 0 warnings).
+
+---
+
 ## [2026-12-28] - Add Indian address/PIN detection and tune over-masking precision (Amaan)
 - **Decision:** Expanded `PHYSICAL_ADDRESS` for Indian/international structured addresses and PIN codes, and added strictly algorithmic over-masking filters in `patterns.py`, `gliner_ner.py`, and `engine.py` (zero hardcoded client names, zero schema/frontend changes).
 - **Reason:** Lawyer testing reported (1) Indian addresses detected inconsistently across documents (`patterns.py` only covered UK postcodes/street suffixes and `gliner_ner.py` sets `EMIT_LOCATIONS = False`) and (2) non-private boilerplate/regulatory/defined-term phrases flagged across documents (confirmed in live Cloud Run logs and a zero-PII commercial boilerplate check: `Agreement`, `Master Services Agreement`, `the Company`, `SRA`, `Client National Insurance`, `illness`, `criminal offence`, `ico.org.uk`).

@@ -19,9 +19,11 @@ from app.models import OutboundCheckRequest, OutboundCheckResponse, DetectedEnti
 from app.detector.names import is_strong_form, name_in, org_stem, person_forms
 from app.detector.patterns import PATTERNS, PLACEHOLDER_REGEX, DECEASED_PERSON_REGEX
 
-# Structured patterns the guard checks on raw text. Amounts are excluded: a figure on its own
-# identifies no one, and blocking every "£250,000" in an instruction makes the tool unusable.
-GUARDED_PATTERNS = [name for name in PATTERNS if name != "MONETARY_AMOUNT"]
+# Structured patterns the guard checks on raw text. Amounts and generic document dates are
+# excluded from blind regex blocking so ordinary figures ("£250,000") and contract dates
+# ("effective date 1 Jan 2025") do not block prompts; any DOCUMENT_DATE detected inside the
+# uploaded document is still blocked via active_entities surface-form scanning.
+GUARDED_PATTERNS = [name for name in PATTERNS if name not in ("MONETARY_AMOUNT", "DOCUMENT_DATE")]
 
 _LABELS = {"PERSON": "name", "ORGANISATION": "organisation name"}
 
