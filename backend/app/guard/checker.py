@@ -78,8 +78,14 @@ class GuardEngine:
                 value = m.group(g).strip()
                 if not value:
                     continue
-                if p.get("validate") and not p["validate"](value):
-                    continue
+                if p.get("validate"):
+                    validator = p["validate"]
+                    try:
+                        ok = validator(value, m.group(0))
+                    except TypeError:
+                        ok = validator(value)
+                    if not ok:
+                        continue
                 block.append(f"{p['label'].lower()} '{value}'")
         return sorted(set(block)), sorted(set(review) - set(block))
 

@@ -18,7 +18,7 @@ import {
 export interface PatternSpec {
   regex: RegExp;
   label: string;
-  validate?: (value: string) => boolean;
+  validate?: (value: string, fullMatch?: string) => boolean;
 }
 
 export function luhnOk(value: string): boolean {
@@ -36,27 +36,229 @@ export function luhnOk(value: string): boolean {
   return total % 10 === 0;
 }
 
-function makePattern(source: string, flags: string, label: string, validate?: (v: string) => boolean): PatternSpec {
+const IBAN_LENGTHS: Record<string, number> = {
+  AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29,
+  BY: 28, CH: 21, CR: 22, CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28, EE: 20, EG: 29,
+  ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22, GI: 23, GL: 18, GR: 27, GT: 28,
+  HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23, IS: 26, IT: 27, JO: 30, KW: 30, KZ: 20,
+  LB: 28, LC: 32, LI: 21, LT: 20, LU: 20, LV: 21, MC: 27, MD: 24, ME: 22, MK: 19,
+  MR: 27, MT: 31, MU: 30, NL: 18, NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29,
+  RO: 24, RS: 22, SA: 24, SC: 31, SE: 24, SI: 19, SK: 24, SM: 27, ST: 25, SV: 28,
+  TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20,
+};
+
+const ISO_COUNTRY_CODES = new Set([
+  ...Object.keys(IBAN_LENGTHS),
+  'AR', 'AU', 'BD', 'BM', 'CA', 'CL', 'CN', 'CO', 'DZ', 'GH', 'HK', 'ID', 'IM',
+  'IN', 'IR', 'JE', 'JP', 'KE', 'KR', 'KY', 'LK', 'MA', 'MX', 'MY', 'NG', 'NZ',
+  'OM', 'PE', 'PH', 'RU', 'SG', 'TH', 'TW', 'TZ', 'UG', 'US', 'UY', 'VN', 'ZA', 'ZW', 'GG',
+]);
+
+function countDigits(value: string): number {
+  let n = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c >= 48 && c <= 57) n++;
+  }
+  return n;
+}
+
+function isLabelledMatch(value: string, fullMatch?: string): boolean {
+  return Boolean(fullMatch && fullMatch.trim().toLowerCase() !== value.trim().toLowerCase());
+}
+
+export function ibanMod97Ok(value: string): boolean {
+  const compact = value.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const country = compact.slice(0, 2);
+  const expected = IBAN_LENGTHS[country];
+  if (!expected || compact.length !== expected) return false;
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]+$/.test(compact)) return false;
+  const rearranged = compact.slice(4) + compact.slice(0, 4);
+  let remainder = 0;
+  for (let i = 0; i < rearranged.length; i++) {
+    const ch = rearranged.charCodeAt(i);
+    if (ch >= 48 && ch <= 57) {
+      remainder = (remainder * 10 + (ch - 48)) % 97;
+    } else if (ch >= 65 && ch <= 90) {
+      const val = ch - 55; // A=10 .. Z=35
+      remainder = (remainder * 100 + val) % 97;
+    } else {
+      return false;
+    }
+  }
+  return remainder === 1;
+}
+
+function validateIban(value: string, fullMatch?: string): boolean {
+  const compact = value.replace(/[\s-]/g, '');
+  if (compact.length < 14 || compact.length > 34) return false;
+  if (!/^[A-Za-z]{2}\d{2}[A-Za-z0-9]+$/.test(compact)) return false;
+  if (countDigits(compact) < 6) return false;
+  if (isLabelledMatch(value, fullMatch)) {
+    const upper = compact.toUpperCase();
+    const expected = IBAN_LENGTHS[upper.slice(0, 2)];
+    // Allow synthetic IBANs under an explicit IBAN label as long as shape & length are plausible
+    if (expected) return upper.length === expected || (upper.length >= 14 && upper.length <= 34);
+    return true;
+  }
+  // Unlabelled: require uppercase + ISO length + MOD-97 checksum
+  if (compact !== compact.toUpperCase()) return false;
+  return ibanMod97Ok(compact);
+}
+
+function validateSwiftBic(value: string, fullMatch?: string): boolean {
+  const compact = value.replace(/\s+/g, '');
+  if (compact.length !== 8 && compact.length !== 11) return false;
+  if (!/^[A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?$/.test(compact)) return false;
+  const upper = compact.toUpperCase();
+  const country = upper.slice(4, 6);
+  const labelled = isLabelledMatch(value, fullMatch);
+  if (labelled) {
+    // Reject obvious lowercase English words like "transfer" / "payments"
+    if (compact !== upper && !/\d/.test(compact)) return false;
+    return ISO_COUNTRY_CODES.has(country) || /\d/.test(compact.slice(6));
+  }
+  // Unlabelled: must be ALL CAPS, valid ISO country code, and have a digit in location code or XXX branch suffix
+  if (compact !== upper) return false;
+  if (!ISO_COUNTRY_CODES.has(country)) return false;
+  const hasLocationDigit = /\d/.test(upper.slice(6, 8));
+  const hasHeadOfficeSuffix = upper.length === 11 && upper.endsWith('XXX');
+  return hasLocationDigit || hasHeadOfficeSuffix;
+}
+
+function validateRoutingCode(value: string, fullMatch?: string): boolean {
+  const compact = value.replace(/[\s-]/g, '');
+  if (isLabelledMatch(value, fullMatch)) {
+    return compact.length >= 5 && compact.length <= 15 && countDigits(compact) >= 4;
+  }
+  // Unlabelled: strict Indian IFSC format (e.g. HDFC0001234, SBIN0000300)
+  return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(compact) && countDigits(compact) >= 4;
+}
+
+function validateAccountNumber(value: string, fullMatch?: string): boolean {
+  const lower = value.toLowerCase();
+  if (/ending|[*•x]{4}/i.test(lower)) {
+    return countDigits(value) >= 4 && isLabelledMatch(value, fullMatch);
+  }
+  const digits = value.replace(/[\s-]/g, '');
+  return /^\d{6,18}$/.test(digits);
+}
+
+function validateIdWithDigits(minDigits: number) {
+  return (value: string): boolean => countDigits(value) >= minDigits;
+}
+
+function validateReference(value: string, fullMatch?: string): boolean {
+  if (countDigits(value) < 1) return false;
+  if (!isLabelledMatch(value, fullMatch)) {
+    const trimmed = value.trim();
+    // Under JS /gi, enforce uppercase on unlabelled PAN / prefixed IDs to avoid lowercase false positives.
+    if (/^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(trimmed)) {
+      return /^[A-Z]{5}\d{4}[A-Z]$/.test(trimmed);
+    }
+    if (/^[A-Za-z]{2,5}[-\s]?\d{6,12}[A-Za-z]?$/.test(trimmed)) {
+      return /^[A-Z]{2,5}[-\s]?\d{6,12}[A-Z]?$/.test(trimmed);
+    }
+  }
+  return true;
+}
+
+function validateDob(value: string): boolean {
+  const compact = value.trim();
+  if (/^\d{8}$/.test(compact)) {
+    // Either YYYYMMDD or DDMMYYYY
+    const y1 = Number(compact.slice(0, 4));
+    const m1 = Number(compact.slice(4, 6));
+    const d1 = Number(compact.slice(6, 8));
+    const validYmd = y1 >= 1900 && y1 <= 2099 && m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31;
+    const d2 = Number(compact.slice(0, 2));
+    const m2 = Number(compact.slice(2, 4));
+    const y2 = Number(compact.slice(4, 8));
+    const validDmy = y2 >= 1900 && y2 <= 2099 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31;
+    return validYmd || validDmy;
+  }
+  return countDigits(compact) >= 4;
+}
+
+function makePattern(
+  source: string,
+  flags: string,
+  label: string,
+  validate?: (v: string, fullMatch?: string) => boolean
+): PatternSpec {
   return { regex: new RegExp(source, flags.includes('g') ? flags : flags + 'g'), label, validate };
 }
 
+const DATE_VALUE_SRC =
+  '\\d{4}[ \\t]*[-\\/.][ \\t]*\\d{1,2}[ \\t]*[-\\/.][ \\t]*\\d{1,2}' +
+  '|\\d{1,2}[ \\t]*[-\\/.][ \\t]*\\d{1,2}[ \\t]*[-\\/.][ \\t]*\\d{2,4}' +
+  '|\\d{1,2}[ \\t]+\\d{1,2}[ \\t]+\\d{4}' +
+  '|\\d{1,2}(?:st|nd|rd|th)?[ \\t]+(?:of[ \\t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?[ \\t,/-]+\\d{2,4}' +
+  '|\\d{1,2}[-\\/](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\\/]\\d{2,4}' +
+  '|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?[ \\t]+\\d{1,2}(?:st|nd|rd|th)?[ \\t,]+\\d{2,4}' +
+  '|\\d{8}';
+
+const BANK_CONTEXT_SRC =
+  'trust\\s+account|bank\\s+account|current\\s+account|savings\\s+account|client\\s+account|account|acct|a\\/c|iban|' +
+  'barclays|hsbc|lloyds|natwest|santander|monzo|starling|halifax|nationwide|revolut|tsb|rbs|coutts|' +
+  'metro\\s+bank|virgin\\s+money|first\\s+direct|bank\\s+of\\s+scotland|bank\\s+of\\s+ireland|ulster\\s+bank|' +
+  'co-?operative\\s+bank|chase\\s+(?:bank|uk)|citibank|standard\\s+chartered';
+
+const SEP_SRC = '(?:[ \\t]*\\([^)\\n]{1,40}\\))?[ \\t]*(?:is[ \\t]+)?[:#\\-–|=]?[ \\t]*';
+
 export const PATTERNS: Record<string, PatternSpec> = {
+  MRZ: makePattern(
+    '(?:^|\\s)(P<[A-Z<]{3}[A-Z0-9<]{25,41}|[IACV][A-Z0-9<][A-Z<]{3}[A-Z0-9<]{20,41}|[A-Z0-9<]{9}\\d[A-Z<]{3}\\d{6}\\d[MF<]\\d{6}\\d[A-Z0-9<]{10,16})(?=\\s|$)',
+    'gm',
+    'Machine Readable Zone'
+  ),
+  IBAN: makePattern(
+    '\\b(?:IBAN(?:\\s+(?:no\\.?|number|code))?|international\\s+bank\\s+account(?:\\s+(?:no\\.?|number))?)' +
+      SEP_SRC +
+      '([A-Z]{2}\\d{2}(?:[ \\t-]?[A-Z0-9]{2,4}){3,8})\\b' +
+      '|\\b([A-Z]{2}\\d{2}(?:[ \\t]?[A-Z0-9]{4}){2,7}(?:[ \\t]?[A-Z0-9]{1,4})?)\\b',
+    'gi',
+    'IBAN',
+    validateIban
+  ),
+  SWIFT_BIC: makePattern(
+    '\\b(?:SWIFT(?:\\s*(?:\\/|\\s*-\\s*|\\s+or\\s+)?\\s*BIC)?|BIC(?:\\s*(?:\\/|\\s*-\\s*|\\s+or\\s+)?\\s*SWIFT)?|SWIFT\\s*code|BIC\\s*code|bank\\s+identifier\\s+code)' +
+      SEP_SRC +
+      '([A-Z]{4}[ \\t]?[A-Z]{2}[ \\t]?[A-Z0-9]{2}(?:[ \\t]?[A-Z0-9]{3})?)\\b' +
+      '|\\b([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\\b',
+    'gi',
+    'SWIFT / BIC Code',
+    validateSwiftBic
+  ),
+  ROUTING_CODE: makePattern(
+    '\\b(?:IFSC(?:\\s+code)?|BSB(?:\\s+(?:no\\.?|number|code))?|ABA(?:\\s+(?:routing|no\\.?|number))?|routing\\s+(?:no\\.?|number|code)|fedwire(?:\\s+code)?|transit\\s+(?:no\\.?|number)|institution\\s+(?:no\\.?|number)|branch\\s+code|micr(?:\\s+code)?)' +
+      SEP_SRC +
+      '([A-Z0-9][A-Z0-9\\s-]{4,14}[A-Z0-9])\\b' +
+      '|\\b([A-Z]{4}0[A-Z0-9]{6})\\b',
+    'gi',
+    'Bank Routing / IFSC / BSB',
+    validateRoutingCode
+  ),
   NI_NUMBER: makePattern(
-    '\\b(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)\\s?\\d{2}\\s?\\d{2}\\s?\\d{2}\\s?[A-D]\\b',
+    '\\b(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\\s-]?\\d{2}[\\s-]?\\d{2}[\\s-]?\\d{2}[\\s-]?[A-D]\\b',
     'gi',
     'National Insurance No.'
   ),
   SORT_CODE: makePattern(
-    '\\b(?:sort(?:\\s+code)?|s\\/c|bank\\s+code)\\s*[:\\-–#|]?\\s*(\\d{2}[-\\s]\\d{2}[-\\s]\\d{2})\\b' +
-      '|\\b(?:trust\\s+account|bank\\s+account|account|acct|a\\/c|iban|barclays|hsbc|lloyds|natwest|santander|monzo|starling|halifax|nationwide)\\b[^.\\n]{0,20}?(\\d{2}-\\d{2}-\\d{2})\\b' +
-      '|\\b(\\d{2}-\\d{2}-\\d{2})(?=(?:\\s*[,\\/]\\s*|\\s+(?:acct?|account(?:\\s+no\\.?)?)?\\s*[:#\\-]?\\s*)\\d{8,10}\\b)',
+    '\\b(?:sort(?:\\s+code)?|s\\/c|bank\\s+code)(?:\\s*\\([^)\\n]{1,30}\\))?\\s*[:\\-–#|=]?\\s*(\\d{2}[-\\s]\\d{2}[-\\s]\\d{2}|\\d{6})\\b' +
+      `|\\b(?:${BANK_CONTEXT_SRC})\\b[^.\\n]{0,30}?(\\d{2}-\\d{2}-\\d{2})\\b` +
+      '|\\b(\\d{2}-\\d{2}-\\d{2})(?=(?:\\s*[,\\/|]\\s*|\\s+(?:acct?|account(?:\\s+no\\.?)?)?\\s*[:#\\-|=]?\\s*)\\d{6,10}(?:[ \\t]?\\d{4})?\\b)',
     'gi',
     'Sort Code'
   ),
   ACCOUNT_NUMBER: makePattern(
-    '\\b(?:acc(?:ount)?(?:\\s+(?:no\\.?|number))?|a\\/c|bank\\s+acc(?:ount)?)\\s*[:#\\-|]?\\s*(\\d{8,10})\\b',
+    '\\b(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\\s+society)\\s+)?(?:acc(?:ount)?(?:\\s+(?:no\\.?|number|num|id|#))?|acct?\\.?|a\\/c(?:\\s+(?:no\\.?|number))?|roll(?:\\s+(?:no\\.?|number))?|bs\\s+roll)' +
+      '(?:\\s*\\([^)\\n]{1,35}\\))?\\s*[:#\\-–|=]?\\s*' +
+      '((?:\\*{4,}|X{4,}|•{4,})[ \\t-]?\\d{3,6}|ending(?:\\s+in)?\\s+\\d{4}|\\d{2}(?:[ -]\\d{2}){3}|\\d{4}[ -]\\d{4}(?:[ -]\\d{4})?(?:[ -]\\d{1,4})?|\\d{3}[ -]\\d{3}[ -]\\d{2,6}|\\d{6,18})\\b' +
+      '|(?<=\\b\\d{2}-\\d{2}-\\d{2}[ \\t,\\/|]+)(\\d{4}[ -]?\\d{4}|\\d{8})\\b',
     'gi',
-    'Bank Account No.'
+    'Bank Account No.',
+    validateAccountNumber
   ),
   CREDIT_CARD: makePattern(
     '\\b(?:\\d{4}[-\\s]?){3}\\d{4}\\b',
@@ -119,23 +321,25 @@ export const PATTERNS: Record<string, PatternSpec> = {
     'Phone Number'
   ),
   PASSPORT: makePattern(
-    '\\b(?:passport|ppt|passport\\s+no\\.?|passport\\s+number)(?:\\s*\\([^)]*\\))?\\s*[:#\\-–]?\\s*([A-Z0-9]{8,10})\\b',
+    '\\b(?:passport|ppt|e-?passport)(?:\\s+(?:no\\.?|number|num|id))?(?:\\s*\\([^)\\n]{0,60}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9-]{5,12})\\b',
     'gi',
-    'Passport Number'
+    'Passport Number',
+    validateIdWithDigits(4)
   ),
   DRIVING_LICENCE: makePattern(
-    '\\b(?:driving\\s+licence|driver\\s+licence|licence\\s+no\\.?)\\s*[:#-]?\\s*([A-Z0-9\\s]{8,18})\\b|\\b([A-Z]{5}\\d{6}[A-Z0-9]{5})\\b',
+    '\\b(?:driving\\s+licen[cs]e|driver(?:\'?s)?\\s+licen[cs]e|dl\\s+no\\.?|driver\\s+no\\.?|licen[cs]e\\s+no\\.?)(?:\\s+(?:no\\.?|number))?(?:\\s*\\([^)\\n]{0,40}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9\\s-]{6,20})\\b|\\b([A-Z]{5}\\d{6}[A-Z0-9]{5})\\b',
     'gi',
-    'Driving Licence No.'
+    'Driving Licence No.',
+    validateIdWithDigits(4)
   ),
   VEHICLE_REG: makePattern(
-    '\\b(?:vehicle\\s+(?:reg(?:istration)?(?:\\s+(?:no\\.?|number))?|plate)|number\\s+plate|vrn)\\s*[:#\\-–]?\\s*([A-Z0-9][A-Z0-9\\s-]{3,9}[A-Z0-9])\\b' +
+    '\\b(?:vehicle\\s+(?:reg(?:istration)?(?:\\s+(?:no\\.?|number))?|plate)|number\\s+plate|vrn)\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9\\s-]{3,9}[A-Z0-9])\\b' +
       '|\\b([A-HJ-PR-Y]{2}\\d{2}\\s?[A-HJ-PR-Z]{3})\\b',
     'gi',
     'Vehicle Registration'
   ),
   MATTER_REF: makePattern(
-    '\\b(?:(?:MAT|REF|CLM|FILE|CAS|CASE|ACT|EMP)[\\/-][A-Za-z0-9\\/-]{4,15}|[A-Z]{2,4}[\\/-]\\d{4}[\\/-][A-Za-z0-9\\/-]{3,10}|[A-Z]{1,3}\\d{0,2}-\\d{4}-\\d{6})\\b',
+    '\\b(?:(?:MAT|REF|CLM|FILE|CAS|CASE|ACT|EMP|COP|OPG|FTT|EAT)[\\/-][A-Za-z0-9\\/-]{4,15}|[A-Z]{2,4}[\\/-]\\d{4}[\\/-][A-Za-z0-9\\/-]{3,10}|[A-Z]{1,3}\\d{0,2}-\\d{4}-\\d{6}|[A-Z]{2}\\d{2}[A-Z]\\d{5})\\b',
     'g',
     'Matter/Case Ref'
   ),
@@ -143,7 +347,7 @@ export const PATTERNS: Record<string, PatternSpec> = {
     '\\b(?:company\\s+(?:reg(?:istration)?\\s*(?:no\\.?|number)|no\\.?|number)|co\\.?\\s*reg(?:istration)?\\s*(?:no\\.?|number)|' +
       'registered\\s+(?:company\\s+)?(?:no\\.?|number)|crn|companies\\s+house\\s*(?:no\\.?|number)|' +
       '(?:registered\\s+)?charity\\s+(?:reg(?:istration)?\\s*)?(?:no\\.?|number)|vat\\s+(?:reg(?:istration)?\\s*)?(?:no\\.?|number)|lei)(?!\\w)' +
-      '[ \\t]*(?:is[ \\t]+)?[:#\\-–(]?[ \\t]*([A-Z]{0,3}\\d{6,10}[A-Z]?|GB\\d{9,12}|[0-9A-Z]{20})\\b' +
+      '[ \\t]*(?:is[ \\t]+)?[:#\\-–|=(]?[ \\t]*([A-Z]{0,3}\\d{6,10}[A-Z]?|GB\\d{9,12}|[0-9A-Z]{20})\\b' +
       '|\\b((?:SC|NI|OC|SO|NC|SL|LP|FC|SE|CE|IP)\\d{6}[A-Z]?)\\b',
     'gi',
     'Company Registration No.'
@@ -166,16 +370,39 @@ export const PATTERNS: Record<string, PatternSpec> = {
     'Business Information'
   ),
   REFERENCE: makePattern(
-    '\\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|' +
-      'student|employee|staff|payroll|personnel|participant|subject|donor|pseudonym|council\\s+tax|pension|tax|national|' +
-      'transaction|order|invoice|payment|account\\s+ref|visa\\s+application|certificate|registration|licence|permit|id)\\s*(?:no\\b\\.?|number|num|id|code|ref(?:erence)?\\b)?|' +
-      'UAN|GWF|BRP(?:\\s+(?:no\\b\\.?|number))?|UTR|PAYE(?:\\s+ref)?|NHS(?:\\s+(?:no\\b\\.?|number|id))?)\\.?\\s*(?:is\\s+)?[:#]?\\s*' +
-      '((?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9][A-Z0-9\\-/.]{2,10}\\s+\\d{6,12}[A-Z]?|(?=[A-Z0-9\\-/.]*\\d)[A-Z0-9][A-Z0-9\\-/.]{4,24}[A-Z0-9]|\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{4}|(?=[A-Z0-9\\-/]*\\d)[A-Z0-9][A-Z0-9\\-/]{1,12})(?![\\w-])' +
-      '|\\b(?:IHS|GWF|BRP|UAN|UTR)[-\\s]?\\d{6,12}[A-Z]?\\b' +
-      '|\\b[A-Z]{2,5}\\d{6,12}[A-Z]?\\b' +
-      '|\\b\\d{4}(?:[-\\s]\\d{4}){3}\\b',
+    '\\b((?:IHS|GWF|BRP|BRC|UAN|UTR|VAF|COS|CAS|LPA|DBS|ACRO)[-\\s]?\\d{6,12}[A-Z]?)\\b' +
+      '|\\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|member|' +
+      'student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\\s+personal)?|slc|student\\s+loan|' +
+      'employee|staff|payroll|works|personnel|participant|subject|donor|pseudonym|' +
+      'council\\s+tax(?:\\s+account)?|property|tenancy|landlord|pension|tax|self[\\s-]?assessment|p60|p45|national|' +
+      'transaction|order|invoice|payment|account\\s+ref|mortgage|loan|portfolio|shareholder|investor|' +
+      'visa(?:\\s+application)?|home\\s+office|ho|share|e-?visa|certificate\\s+of\\s+sponsorship|' +
+      'dbs(?:\\s+certificate)?|disclosure|update\\s+service|acro|crb|crime|cad|deed\\s+poll|' +
+      'firearms?(?:\\s+certificate)?|shotgun(?:\\s+certificate)?|birth\\s+cert(?:ificate)?|marriage\\s+cert(?:ificate)?|death\\s+cert(?:ificate)?|adoption\\s+cert(?:ificate)?|' +
+      'national\\s+id(?:entity)?(?:\\s+card)?|identity\\s+card|id\\s+card|electoral|voter|benefit|universal\\s+credit|housing\\s+benefit|' +
+      'title|land\\s+registry|power\\s+of\\s+attorney|meter(?:\\s+serial)?|supply|utility|hospital|medical\\s+record|' +
+      'certificate|registration|licen[cs]e|permit|entry|register|system|id|' +
+      'UAN|GWF|VAF|IHS|COS|CAS|ULN|SLC|BRP(?:\\s+card)?|BRC|UTR|PAYE|' +
+      'NHS|MRN|CHI|GMC|NMC|PNC|GRO|LPA|OPG|COP|' +
+      'MPAN|MPRN|SRN|HIN|ISIN|SSN|TIN|PAN|NID|AADHAAR|UIDAI|SEVIS|I-?94|A-?Number)' +
+      '(?:\\s*(?:no\\b\\.?|number|num|id|code|ref(?:erence)?\\b))?)' +
+      '\\.?(?:\\s*\\([^)\\n]{1,40}\\))?\\s*(?:is\\s+)?[:#\\-–|=]?\\s*' +
+      '((?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9]{1,6}(?:[ \\t-][A-Z0-9]{2,6}){2,4}' +
+      '|(?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9][A-Z0-9\\-/.]{2,10}[ \\t]+\\d{4,12}[A-Z]?' +
+      '|(?=[A-Z0-9\\-/.]*\\d)[A-Z0-9][A-Z0-9\\-/.]{4,24}[A-Z0-9]' +
+      '|\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{4}' +
+      '|\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}' +
+      '|\\d{5}[\\s-]?\\d{5}' +
+      '|(?=[A-Z0-9\\-/]*\\d)[A-Z0-9][A-Z0-9\\-/]{2,14})(?![\\w-])' +
+      '|\\b(\\d{3}\\/[A-Z]{1,2}\\d{4,6})\\b' +
+      '|\\b(\\d{4}(?:[-\\s]\\d{4}){3})\\b' +
+      '|\\b((?!000|666|9\\d\\d)\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4})\\b' +
+      '|\\b([2-9]\\d{3}[ -]\\d{4}[ -]\\d{4})(?![ -]?\\d)\\b' +
+      '|\\b([A-Z]{5}\\d{4}[A-Z])\\b' +
+      '|\\b([A-Z]{2,5}\\d{6,12}[A-Z]?)\\b',
     'gi',
-    'Reference Number'
+    'Reference Number',
+    validateReference
   ),
   MONETARY_AMOUNT: makePattern(
     '(?:£|\\$|€)\\s?\\d+(?:,\\d{3})*(?:\\.\\d+)?(?:\\s*(?:million|billion|thousand|k|m))?\\b',
@@ -183,16 +410,23 @@ export const PATTERNS: Record<string, PatternSpec> = {
     'Financial Amount'
   ),
   DATE_OF_BIRTH: makePattern(
-    '\\b(?:DOB|D\\.O\\.B\\.|Date\\s+of\\s+Birth|birth\\s+date|born(?:\\s+on)?(?:\\s+the)?)\\s*(?:is\\s+)?[:\\-–]?\\s*' +
-      '(\\d{4}[-\\/.]\\d{1,2}[-\\/.]\\d{1,2}|\\d{1,2}[-\\/.]\\d{1,2}[-\\/.]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,]+\\d{2,4})\\b',
+    '\\b(?:DOB|D\\.O\\.B\\.?|D\\/O\\/B|D[ \\t]+O[ \\t]+B|Date\\s+of\\s+Birth|Birth\\s*date|D\\.Birth|Born(?:\\s+on)?(?:\\s+the)?)' +
+      '(?:\\s*\\([^)\\n]{1,35}\\))?\\s*(?:is\\s+)?[:\\-–|=]?\\s*' +
+      `(${DATE_VALUE_SRC})\\b`,
     'gi',
-    'Date of Birth'
+    'Date of Birth',
+    validateDob
   ),
   DOCUMENT_DATE: makePattern(
-    '\\b(?:date\\s+of\\s+(?:issue|expiry|expiration)|issue\\s+date|expiry\\s+date|valid\\s+from|valid\\s+until|expires?\\s+on)\\s*(?:is\\s+)?[:\\-–]?\\s*' +
-      '(\\d{4}[-\\/.]\\d{1,2}[-\\/.]\\d{1,2}|\\d{1,2}[-\\/.]\\d{1,2}[-\\/.]\\d{2,4}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\\s,]+\\d{2,4})\\b',
+    '\\b(?:date\\s+of\\s+(?:issue|expiry|expiration|marriage|civil\\s+partnership|death|divorce|adoption|registration|decree\\s+absolute|final\\s+order|execution|grant|commencement)|' +
+      '(?:decree\\s+absolute|final\\s+order|marriage|divorce|death|adoption|registration|execution|commencement|issue(?:d)?|expiry|expiration|statement|effective)\\s+date|' +
+      'issued\\s+on|valid\\s+(?:from|until|to|thru)|expires?(?:\\s+on)?|' +
+      'statement\\s+(?:from|to)|date\\s+(?:granted|signed|registered|issued))' +
+      '(?:\\s*\\([^)\\n]{1,35}\\))?\\s*(?:is\\s+)?[:\\-–|=]?\\s*' +
+      `(${DATE_VALUE_SRC})\\b`,
     'gi',
-    'Document Date'
+    'Document Date',
+    validateDob
   ),
   HEALTH_DATA: makePattern(
     '\\b(?:diagnosis|medical\\s+(?:condition|examination|report|record|history|notes|restriction)|clinical\\s+notes|gp\\s+notes|prognosis|' +
@@ -256,6 +490,10 @@ export const PLACEHOLDER_PREFIX: Record<string, string> = {
   NI_NUMBER: 'NI NUMBER',
   SORT_CODE: 'SORT CODE',
   ACCOUNT_NUMBER: 'ACCOUNT',
+  IBAN: 'IBAN',
+  SWIFT_BIC: 'SWIFT',
+  ROUTING_CODE: 'ROUTING CODE',
+  MRZ: 'MRZ',
   CREDIT_CARD: 'CARD',
   UK_POSTCODE: 'POSTCODE',
   PHYSICAL_ADDRESS: 'ADDRESS',

@@ -27,25 +27,189 @@ def luhn_ok(value: str) -> bool:
     return total % 10 == 0
 
 
+IBAN_LENGTHS = {
+    "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16, "BG": 22, "BH": 22, "BR": 29,
+    "BY": 28, "CH": 21, "CR": 22, "CY": 28, "CZ": 24, "DE": 22, "DK": 18, "DO": 28, "EE": 20, "EG": 29,
+    "ES": 24, "FI": 18, "FO": 18, "FR": 27, "GB": 22, "GE": 22, "GI": 23, "GL": 18, "GR": 27, "GT": 28,
+    "HR": 21, "HU": 28, "IE": 22, "IL": 23, "IQ": 23, "IS": 26, "IT": 27, "JO": 30, "KW": 30, "KZ": 20,
+    "LB": 28, "LC": 32, "LI": 21, "LT": 20, "LU": 20, "LV": 21, "MC": 27, "MD": 24, "ME": 22, "MK": 19,
+    "MR": 27, "MT": 31, "MU": 30, "NL": 18, "NO": 15, "PK": 24, "PL": 28, "PS": 29, "PT": 25, "QA": 29,
+    "RO": 24, "RS": 22, "SA": 24, "SC": 31, "SE": 24, "SI": 19, "SK": 24, "SM": 27, "ST": 25, "SV": 28,
+    "TL": 23, "TN": 24, "TR": 26, "UA": 29, "VA": 22, "VG": 24, "XK": 20,
+}
+
+ISO_COUNTRY_CODES = set(IBAN_LENGTHS.keys()) | {
+    "AR", "AU", "BD", "BM", "CA", "CL", "CN", "CO", "DZ", "GH", "HK", "ID", "IM",
+    "IN", "IR", "JE", "JP", "KE", "KR", "KY", "LK", "MA", "MX", "MY", "NG", "NZ",
+    "OM", "PE", "PH", "RU", "SG", "TH", "TW", "TZ", "UG", "US", "UY", "VN", "ZA", "ZW", "GG",
+}
+
+
+def _count_digits(value: str) -> int:
+    return sum(1 for c in value if c.isdigit())
+
+
+def _is_labelled(value: str, full_match: str = "") -> bool:
+    return bool(full_match and full_match.strip().lower() != value.strip().lower())
+
+
+def iban_mod97_ok(value: str) -> bool:
+    compact = re.sub(r"[^A-Za-z0-9]", "", value).upper()
+    expected = IBAN_LENGTHS.get(compact[:2])
+    if not expected or len(compact) != expected:
+        return False
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]+", compact):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    remainder = 0
+    for ch in rearranged:
+        if ch.isdigit():
+            remainder = (remainder * 10 + int(ch)) % 97
+        elif "A" <= ch <= "Z":
+            remainder = (remainder * 100 + (ord(ch) - 55)) % 97
+        else:
+            return False
+    return remainder == 1
+
+
+def _validate_iban(value: str, full_match: str = "") -> bool:
+    compact = re.sub(r"[\s-]", "", value)
+    if not (14 <= len(compact) <= 34) or not re.fullmatch(r"[A-Za-z]{2}\d{2}[A-Za-z0-9]+", compact):
+        return False
+    if _count_digits(compact) < 6:
+        return False
+    if _is_labelled(value, full_match):
+        upper = compact.upper()
+        expected = IBAN_LENGTHS.get(upper[:2])
+        if expected:
+            return len(upper) == expected or (14 <= len(upper) <= 34)
+        return True
+    return compact == compact.upper() and iban_mod97_ok(compact)
+
+
+def _validate_swift(value: str, full_match: str = "") -> bool:
+    compact = re.sub(r"\s+", "", value)
+    if len(compact) not in (8, 11) or not re.fullmatch(r"[A-Za-z]{6}[A-Za-z0-9]{2}(?:[A-Za-z0-9]{3})?", compact):
+        return False
+    upper = compact.upper()
+    country = upper[4:6]
+    if _is_labelled(value, full_match):
+        if compact != upper and not any(c.isdigit() for c in compact):
+            return False
+        return country in ISO_COUNTRY_CODES or any(c.isdigit() for c in compact[6:])
+    if compact != upper or country not in ISO_COUNTRY_CODES:
+        return False
+    return any(c.isdigit() for c in upper[6:8]) or (len(upper) == 11 and upper.endswith("XXX"))
+
+
+def _validate_routing(value: str, full_match: str = "") -> bool:
+    compact = re.sub(r"[\s-]", "", value)
+    if _is_labelled(value, full_match):
+        return 5 <= len(compact) <= 15 and _count_digits(compact) >= 4
+    return bool(re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", compact)) and _count_digits(compact) >= 4
+
+
+def _validate_account(value: str, full_match: str = "") -> bool:
+    if re.search(r"ending|[*•x]{4}", value, re.IGNORECASE):
+        return _count_digits(value) >= 4 and _is_labelled(value, full_match)
+    digits = re.sub(r"[\s-]", "", value)
+    return bool(re.fullmatch(r"\d{6,18}", digits))
+
+
+def _validate_min_digits(n: int):
+    return lambda value, full_match="": _count_digits(value) >= n
+
+
+def _validate_dob(value: str, full_match: str = "") -> bool:
+    compact = value.strip()
+    if re.fullmatch(r"\d{8}", compact):
+        y1, m1, d1 = int(compact[:4]), int(compact[4:6]), int(compact[6:8])
+        d2, m2, y2 = int(compact[:2]), int(compact[2:4]), int(compact[4:8])
+        return (1900 <= y1 <= 2099 and 1 <= m1 <= 12 and 1 <= d1 <= 31) or (
+            1900 <= y2 <= 2099 and 1 <= m2 <= 12 and 1 <= d2 <= 31
+        )
+    return _count_digits(compact) >= 4
+
+
+_DATE_VAL_SRC = (
+    r"\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}"
+    r"|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}"
+    r"|\d{1,2}[ \t]+\d{1,2}[ \t]+\d{4}"
+    r"|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}"
+    r"|\d{1,2}[-\/](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-\/]\d{2,4}"
+    r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4}"
+    r"|\d{8}"
+)
+
+_BANK_CTX_SRC = (
+    r"trust\s+account|bank\s+account|current\s+account|savings\s+account|client\s+account|account|acct|a\/c|iban|"
+    r"barclays|hsbc|lloyds|natwest|santander|monzo|starling|halifax|nationwide|revolut|tsb|rbs|coutts|"
+    r"metro\s+bank|virgin\s+money|first\s+direct|bank\s+of\s+scotland|bank\s+of\s+ireland|ulster\s+bank|"
+    r"co-?operative\s+bank|chase\s+(?:bank|uk)|citibank|standard\s+chartered"
+)
+
+_SEP_SRC = r"(?:[ \t]*\([^)\n]{1,40}\))?[ \t]*(?:is[ \t]+)?[:#\-–|=]?[ \t]*"
+
 # UK and International PII regular expression patterns
 PATTERNS = {
+    "MRZ": {
+        "regex": re.compile(
+            r"(?:^|\s)(P<[A-Z<]{3}[A-Z0-9<]{25,41}|[IACV][A-Z0-9<][A-Z<]{3}[A-Z0-9<]{20,41}|[A-Z0-9<]{9}\d[A-Z<]{3}\d{6}\d[MF<]\d{6}\d[A-Z0-9<]{10,16})(?=\s|$)",
+            re.MULTILINE,
+        ),
+        "label": "Machine Readable Zone",
+    },
+    "IBAN": {
+        "regex": re.compile(
+            r"(?i:\b(?:IBAN(?:\s+(?:no\.?|number|code))?|international\s+bank\s+account(?:\s+(?:no\.?|number))?)"
+            + _SEP_SRC + r")([A-Za-z]{2}\d{2}(?:[ \t-]?[A-Za-z0-9]{2,4}){3,8})\b"
+            r"|\b([A-Z]{2}\d{2}(?:[ \t]?[A-Z0-9]{4}){2,7}(?:[ \t]?[A-Z0-9]{1,4})?)\b"
+        ),
+        "label": "IBAN",
+        "validate": _validate_iban,
+    },
+    "SWIFT_BIC": {
+        "regex": re.compile(
+            r"(?i:\b(?:SWIFT(?:\s*(?:\/|\s*-\s*|\s+or\s+)?\s*BIC)?|BIC(?:\s*(?:\/|\s*-\s*|\s+or\s+)?\s*SWIFT)?|SWIFT\s*code|BIC\s*code|bank\s+identifier\s+code)"
+            + _SEP_SRC + r")([A-Za-z]{4}[ \t]?[A-Za-z]{2}[ \t]?[A-Za-z0-9]{2}(?:[ \t]?[A-Za-z0-9]{3})?)\b"
+            r"|\b([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\b"
+        ),
+        "label": "SWIFT / BIC Code",
+        "validate": _validate_swift,
+    },
+    "ROUTING_CODE": {
+        "regex": re.compile(
+            r"(?i:\b(?:IFSC(?:\s+code)?|BSB(?:\s+(?:no\.?|number|code))?|ABA(?:\s+(?:routing|no\.?|number))?|routing\s+(?:no\.?|number|code)|fedwire(?:\s+code)?|transit\s+(?:no\.?|number)|institution\s+(?:no\.?|number)|branch\s+code|micr(?:\s+code)?)"
+            + _SEP_SRC + r")([A-Za-z0-9][A-Za-z0-9\s-]{4,14}[A-Za-z0-9])\b"
+            r"|\b([A-Z]{4}0[A-Z0-9]{6})\b"
+        ),
+        "label": "Bank Routing / IFSC / BSB",
+        "validate": _validate_routing,
+    },
     "NI_NUMBER": {
-        "regex": re.compile(r"\b(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D]\b", re.IGNORECASE),
+        "regex": re.compile(r"\b(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\s-]?\d{2}[\s-]?\d{2}[\s-]?\d{2}[\s-]?[A-D]\b", re.IGNORECASE),
         "label": "National Insurance No.",
     },
     "SORT_CODE": {
         # UK Sort Code: require sort-code label or banking/account-number context (avoids dd-mm-yy dates like 12-03-26)
         "regex": re.compile(
-            r"(?i:\b(?:sort(?:\s+code)?|s\/c|bank\s+code)\s*[:\-–#|]?\s*)(\d{2}[-\s]\d{2}[-\s]\d{2})\b"
-            r"|(?i:\b(?:trust\s+account|bank\s+account|account|acct|a\/c|iban|barclays|hsbc|lloyds|natwest|santander|monzo|starling|halifax|nationwide)\b[^.\n]{0,20}?)(\d{2}-\d{2}-\d{2})\b"
-            r"|\b(\d{2}-\d{2}-\d{2})(?=(?:\s*[,\/]\s*|\s+(?:acct?|account(?:\s+no\.?)?)?\s*[:#\-]?\s*)\d{8,10}\b)"
+            r"(?i:\b(?:sort(?:\s+code)?|s\/c|bank\s+code)(?:\s*\([^)\n]{1,30}\))?\s*[:\-–#|=]?\s*)(\d{2}[-\s]\d{2}[-\s]\d{2}|\d{6})\b"
+            r"|(?i:\b(?:" + _BANK_CTX_SRC + r")\b[^.\n]{0,30}?)(\d{2}-\d{2}-\d{2})\b"
+            r"|\b(\d{2}-\d{2}-\d{2})(?=(?:\s*[,\/|]\s*|\s+(?:acct?|account(?:\s+no\.?)?)?\s*[:#\-|=]?\s*)\d{6,10}(?:[ \t]?\d{4})?\b)"
         ),
         "label": "Sort Code",
     },
     "ACCOUNT_NUMBER": {
-        # Require bank/account context: Account, Account Number, Account No, A/C, Bank Acc
-        "regex": re.compile(r"(?i:\b(?:acc(?:ount)?(?:\s+(?:no\.?|number))?|a\/c|bank\s+acc(?:ount)?)\s*[:#\-|]?\s*)(\d{8,10})\b"),
+        # Require bank/account/roll context or immediate adjacency to a sort code; supports spaces, hyphens, 6-18 digits, masked tails
+        "regex": re.compile(
+            r"(?i:\b(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\s+society)\s+)?(?:acc(?:ount)?(?:\s+(?:no\.?|number|num|id|#))?|acct?\.?|a\/c(?:\s+(?:no\.?|number))?|roll(?:\s+(?:no\.?|number))?|bs\s+roll)"
+            r"(?:\s*\([^)\n]{1,35}\))?\s*[:#\-–|=]?\s*)"
+            r"((?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{3,6}|(?i:ending(?:\s+in)?)\s+\d{4}|\d{2}(?:[ -]\d{2}){3}|\d{4}[ -]\d{4}(?:[ -]\d{4})?(?:[ -]\d{1,4})?|\d{3}[ -]\d{3}[ -]\d{2,6}|\d{6,18})\b"
+            r"|(?<=\b\d{2}-\d{2}-\d{2}[ \t,\/|])(\d{4}[ -]?\d{4}|\d{8})\b"
+            r"|(?<=\b\d{2}-\d{2}-\d{2}[ \t,\/|][ \t])(\d{4}[ -]?\d{4}|\d{8})\b"
+        ),
         "label": "Bank Account No.",
+        "validate": _validate_account,
     },
     "CREDIT_CARD": {
         "regex": re.compile(r"\b(?:\d{4}[-\s]?){3}\d{4}\b"),
@@ -137,26 +301,28 @@ PATTERNS = {
         "label": "Phone Number",
     },
     "PASSPORT": {
-        "regex": re.compile(r"(?i:\b(?:passport|ppt|passport\s+no\.?|passport\s+number)(?:\s*\([^)]*\))?\s*[:#\-–]?\s*)([A-Z0-9]{8,10})\b"),
+        "regex": re.compile(r"(?i:\b(?:passport|ppt|e-?passport)(?:\s+(?:no\.?|number|num|id))?(?:\s*\([^)\n]{0,60}\))?\s*[:#\-–|=]?\s*)([A-Z0-9][A-Z0-9-]{5,12})\b", re.IGNORECASE),
         "label": "Passport Number",
+        "validate": _validate_min_digits(4),
     },
     "DRIVING_LICENCE": {
-        "regex": re.compile(r"(?i:\b(?:driving\s+licence|driver\s+licence|licence\s+no\.?)\s*[:#-]?\s*)([A-Z0-9\s]{8,18})\b|\b([A-Z]{5}\d{6}[A-Z0-9]{5})\b"),
+        "regex": re.compile(r"(?i:\b(?:driving\s+licen[cs]e|driver(?:'?s)?\s+licen[cs]e|dl\s+no\.?|driver\s+no\.?|licen[cs]e\s+no\.?)(?:\s+(?:no\.?|number))?(?:\s*\([^)\n]{0,40}\))?\s*[:#\-–|=]?\s*)([A-Z0-9][A-Z0-9\s-]{6,20})\b|\b([A-Z]{5}\d{6}[A-Z0-9]{5})\b", re.IGNORECASE),
         "label": "Driving Licence No.",
+        "validate": _validate_min_digits(4),
     },
     # UK GDPR Art 4(1) Direct Identifier: Vehicle registration numbers (labelled or standard UK DVLA format)
     "VEHICLE_REG": {
         "regex": re.compile(
-            r"(?i:\b(?:vehicle\s+(?:reg(?:istration)?(?:\s+(?:no\.?|number))?|plate)|number\s+plate|vrn)\s*[:#\-–]?\s*)([A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
-            r"|(?i:(?<!company\s)(?<!charity\s)(?<!vat\s)\breg(?:istration)?\s+(?:no\.?|number|plate)\s*[:#\-–]?\s*)((?=[A-Z0-9\s-]*[A-Z])[A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
+            r"(?i:\b(?:vehicle\s+(?:reg(?:istration)?(?:\s+(?:no\.?|number))?|plate)|number\s+plate|vrn)\s*[:#\-–|=]?\s*)([A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
+            r"|(?i:(?<!company\s)(?<!charity\s)(?<!vat\s)\breg(?:istration)?\s+(?:no\.?|number|plate)\s*[:#\-–|=]?\s*)((?=[A-Z0-9\s-]*[A-Z])[A-Z0-9][A-Z0-9\s-]{3,9}[A-Z0-9])\b"
             r"|\b([A-HJ-PR-Y]{2}\d{2}\s?[A-HJ-PR-Z]{3})\b"
         ),
         "label": "Vehicle Registration",
     },
     "MATTER_REF": {
-        # Matter references: uppercase legal prefixes (MAT, REF, CLM, FILE, CAS, CASE, ACT, EMP) or uppercase law firm initials with year/number (e.g. KB/2026/0912)
-        # HMCTS claim numbers (KB-2026-000123, CL-2025-000045) are publicly searchable and identify the matter.
-        "regex": re.compile(r"\b(?:(?:MAT|REF|CLM|FILE|CAS|CASE|ACT|EMP)[\/-][A-Za-z0-9\/-]{4,15}|[A-Z]{2,4}[\/-]\d{4}[\/-][A-Za-z0-9\/-]{3,10}|[A-Z]{1,3}\d{0,2}-\d{4}-\d{6})\b"),
+        # Matter references: uppercase legal prefixes (MAT, REF, CLM, FILE, CAS, CASE, ACT, EMP, COP, OPG, FTT, EAT) or uppercase law firm initials with year/number (e.g. KB/2026/0912)
+        # HMCTS claim numbers (KB-2026-000123, CL-2025-000045) and Family Court refs (BV24D12345).
+        "regex": re.compile(r"\b(?:(?:MAT|REF|CLM|FILE|CAS|CASE|ACT|EMP|COP|OPG|FTT|EAT)[\/-][A-Za-z0-9\/-]{4,15}|[A-Z]{2,4}[\/-]\d{4}[\/-][A-Za-z0-9\/-]{3,10}|[A-Z]{1,3}\d{0,2}-\d{4}-\d{6}|[A-Z]{2}\d{2}[A-Z]\d{5})\b"),
         "label": "Matter/Case Ref",
     },
     # Corporate / Business identifiers: UK Companies House, VAT, Charity & LEI registration numbers
@@ -166,7 +332,7 @@ PATTERNS = {
             r"registered\s+(?:company\s+)?(?:no\.?|number)|crn|companies\s+house\s*(?:no\.?|number)|"
             r"registered\s+in\s+(?:england(?:\s+and\s+wales)?|scotland|northern\s+ireland|wales)\s*(?:under|with)?\s*(?:company\s+)?(?:no\.?|number)?|"
             r"(?:registered\s+)?charity\s+(?:reg(?:istration)?\s*)?(?:no\.?|number)|vat\s+(?:reg(?:istration)?\s*)?(?:no\.?|number)|lei)(?!\w)"
-            r"[ \t]*(?:is[ \t]+)?[:#\-–(]?[ \t]*)([A-Z]{0,3}\d{6,10}[A-Z]?|GB\d{9,12}|[0-9A-Z]{20})\b"
+            r"[ \t]*(?:is[ \t]+)?[:#\-–|=(]?[ \t]*)([A-Z]{0,3}\d{6,10}[A-Z]?|GB\d{9,12}|[0-9A-Z]{20})\b"
             r"|\b((?:SC|NI|OC|SO|NC|SL|LP|FC|SE|CE|IP)\d{6}[A-Z]?)\b"
         ),
         "label": "Company Registration No.",
@@ -194,24 +360,41 @@ PATTERNS = {
         "label": "Business Information",
     },
     "REFERENCE": {
-        # Personal reference numbers, defined by shape rather than by scheme so unseen schemes are covered:
-        #   1. a labelled value: "Policy number: PX-77120-B", "Booking ref: 8KQ2ZT", "UAN 3434-..."
-        #   2. letters then 6+ digits: IHS204518736, GWF071234567, BRP ZU1234567, IHSC..., NHS-style prefixes
-        #   3. four groups of four digits that fail the card check (UAN 3434-0459-5933-5592)
-        #   4. exhibit marks (MP/1), which are the witness's initials
-        # Values must contain a digit, so "reference to Article 3" or "Ref: see above" never match.
         "regex": re.compile(
-            r"(?i:\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|"
-            r"student|employee|staff|payroll|personnel|participant|subject|donor|pseudonym|council\s+tax|pension|tax|national|"
-            r"transaction|order|invoice|payment|account\s+ref|visa\s+application|certificate|registration|licence|permit|id)\s*(?:no\b\.?|number|num|id|code|ref(?:erence)?\b)?|"
-            r"UAN|GWF|BRP(?:\s+(?:no\b\.?|number))?|UTR|PAYE(?:\s+ref)?|NHS(?:\s+(?:no\b\.?|number|id))?)\.?\s*(?:is\s+)?[:#]?\s*)"
-            r"((?=[A-Z0-9\-/.\s]*\d)[A-Z0-9][A-Z0-9\-/.]{2,10}\s+\d{6,12}[A-Z]?|(?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{4,24}[A-Z0-9]|\d{3}[\s.-]?\d{3}[\s.-]?\d{4}|(?=[A-Z0-9\-/]*\d)[A-Z0-9][A-Z0-9\-/]{1,12})(?![\w-])"
-            r"|\b(?:IHS|GWF|BRP|UAN|UTR)[-\s]?\d{6,12}[A-Z]?\b"
-            r"|\b[A-Z]{2,5}\d{6,12}[A-Z]?\b"
-            r"|\b\d{4}(?:[-\s]\d{4}){3}\b"
-            r"|\b[A-Z]{2,3}/\d{1,3}\b(?!/)"          # exhibit marks carry the witness's initials: MP/1, JRS/12
+            r"\b((?:IHS|GWF|BRP|BRC|UAN|UTR|VAF|COS|CAS|LPA|DBS|ACRO)[-\s]?\d{6,12}[A-Z]?)\b"
+            r"|(?i:\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|member|"
+            r"student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\s+personal)?|slc|student\s+loan|"
+            r"employee|staff|payroll|works|personnel|participant|subject|donor|pseudonym|"
+            r"council\s+tax(?:\s+account)?|property|tenancy|landlord|pension|tax|self[\s-]?assessment|p60|p45|national|"
+            r"transaction|order|invoice|payment|account\s+ref|mortgage|loan|portfolio|shareholder|investor|"
+            r"visa(?:\s+application)?|home\s+office|ho|share|e-?visa|certificate\s+of\s+sponsorship|"
+            r"dbs(?:\s+certificate)?|disclosure|update\s+service|acro|crb|crime|cad|deed\s+poll|"
+            r"firearms?(?:\s+certificate)?|shotgun(?:\s+certificate)?|birth\s+cert(?:ificate)?|marriage\s+cert(?:ificate)?|death\s+cert(?:ificate)?|adoption\s+cert(?:ificate)?|"
+            r"national\s+id(?:entity)?(?:\s+card)?|identity\s+card|id\s+card|electoral|voter|benefit|universal\s+credit|housing\s+benefit|"
+            r"title|land\s+registry|power\s+of\s+attorney|meter(?:\s+serial)?|supply|utility|hospital|medical\s+record|"
+            r"certificate|registration|licen[cs]e|permit|entry|register|system|id|"
+            r"UAN|GWF|VAF|IHS|COS|CAS|ULN|SLC|BRP(?:\s+card)?|BRC|UTR|PAYE|"
+            r"NHS|MRN|CHI|GMC|NMC|PNC|GRO|LPA|OPG|COP|"
+            r"MPAN|MPRN|SRN|HIN|ISIN|SSN|TIN|PAN|NID|AADHAAR|UIDAI|SEVIS|I-?94|A-?Number)"
+            r"(?:\s*(?:no\b\.?|number|num|id|code|ref(?:erence)?\b))?)"
+            r"\.?(?:\s*\([^)\n]{1,40}\))?\s*(?:is\s+)?[:#\-–|=]?\s*)"
+            r"((?=[A-Z0-9\-/.\s]*\d)[A-Z0-9]{1,6}(?:[ \t-][A-Z0-9]{2,6}){2,4}"
+            r"|(?=[A-Z0-9\-/.\s]*\d)[A-Z0-9][A-Z0-9\-/.]{2,10}[ \t]+\d{4,12}[A-Z]?"
+            r"|(?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{4,24}[A-Z0-9]"
+            r"|\d{3}[\s.-]?\d{3}[\s.-]?\d{4}"
+            r"|\d{4}[\s-]?\d{4}[\s-]?\d{4}"
+            r"|\d{5}[\s-]?\d{5}"
+            r"|(?=[A-Z0-9\-/]*\d)[A-Z0-9][A-Z0-9\-/]{2,14})(?![\w-])"
+            r"|\b(\d{3}/[A-Z]{1,2}\d{4,6})\b"
+            r"|\b(\d{4}(?:[-\s]\d{4}){3})\b"
+            r"|\b((?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4})\b"
+            r"|\b([2-9]\d{3}[ -]\d{4}[ -]\d{4})(?![ -]?\d)\b"
+            r"|\b([A-Z]{5}\d{4}[A-Z])\b"
+            r"|\b([A-Z]{2,5}\d{6,12}[A-Z]?)\b"
+            r"|\b([A-Z]{2,3}/\d{1,3})\b(?!/)"          # exhibit marks carry the witness's initials: MP/1, JRS/12
         ),
         "label": "Reference Number",
+        "validate": _validate_min_digits(1),
     },
     "MONETARY_AMOUNT": {
         "regex": re.compile(r"(?:£|\$|€)\s?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|billion|thousand|k|m))?\b", re.IGNORECASE),
@@ -219,17 +402,26 @@ PATTERNS = {
     },
     "DATE_OF_BIRTH": {
         "regex": re.compile(
-            r"(?i:\b(?:DOB|D\.O\.B\.|Date\s+of\s+Birth|birth\s+date|born(?:\s+on)?(?:\s+the)?)\s*(?:is\s+)?[:\-–]?\s*)"
-            r"(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{2,4})\b"
+            r"(?i:\b(?:DOB|D\.O\.B\.?|D\/O\/B|D[ \t]+O[ \t]+B|Date\s+of\s+Birth|Birth\s*date|D\.Birth|Born(?:\s+on)?(?:\s+the)?)"
+            r"(?:\s*\([^)\n]{1,35}\))?\s*(?:is\s+)?[:\-–|=]?\s*)"
+            r"(" + _DATE_VAL_SRC + r")\b",
+            re.IGNORECASE,
         ),
         "label": "Date of Birth",
+        "validate": _validate_dob,
     },
     "DOCUMENT_DATE": {
         "regex": re.compile(
-            r"(?i:\b(?:date\s+of\s+(?:issue|expiry|expiration)|issue\s+date|expiry\s+date|valid\s+from|valid\s+until|expires?\s+on)\s*(?:is\s+)?[:\-–]?\s*)"
-            r"(\d{4}[-\/.]\d{1,2}[-\/.]\d{1,2}|\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[\s,]+\d{2,4})\b"
+            r"(?i:\b(?:date\s+of\s+(?:issue|expiry|expiration|marriage|civil\s+partnership|death|divorce|adoption|registration|decree\s+absolute|final\s+order|execution|grant|commencement)|"
+            r"(?:decree\s+absolute|final\s+order|marriage|divorce|death|adoption|registration|execution|commencement|issue(?:d)?|expiry|expiration|statement|effective)\s+date|"
+            r"issued\s+on|valid\s+(?:from|until|to|thru)|expires?(?:\s+on)?|"
+            r"statement\s+(?:from|to)|date\s+(?:granted|signed|registered|issued))"
+            r"(?:\s*\([^)\n]{1,35}\))?\s*(?:is\s+)?[:\-–|=]?\s*)"
+            r"(" + _DATE_VAL_SRC + r")\b",
+            re.IGNORECASE,
         ),
         "label": "Document Date",
+        "validate": _validate_dob,
     },
     # UK GDPR Article 9: Health data (diagnoses, conditions, medication, disability, clinical treatment, physical & mental health)
     "HEALTH_DATA": {
@@ -344,7 +536,8 @@ PATTERNS = {
 # Placeholder prefix per entity type: what the LLM sees, e.g. [PERSON 1], [REF 2]
 PLACEHOLDER_PREFIX = {
     "PERSON": "PERSON", "ORGANISATION": "ORG", "NI_NUMBER": "NI NUMBER", "SORT_CODE": "SORT CODE",
-    "ACCOUNT_NUMBER": "ACCOUNT", "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
+    "ACCOUNT_NUMBER": "ACCOUNT", "IBAN": "IBAN", "SWIFT_BIC": "SWIFT", "ROUTING_CODE": "ROUTING CODE", "MRZ": "MRZ",
+    "CREDIT_CARD": "CARD", "UK_POSTCODE": "POSTCODE", "PHYSICAL_ADDRESS": "ADDRESS",
     "LOCATION_COORDS": "LOCATION", "ONLINE_ID": "ONLINE ID",
     "EMAIL": "EMAIL", "PHONE": "PHONE", "PASSPORT": "PASSPORT", "DRIVING_LICENCE": "DRIVING LICENCE", "VEHICLE_REG": "VEHICLE",
     "MATTER_REF": "MATTER", "MONETARY_AMOUNT": "AMOUNT", "DATE_OF_BIRTH": "DATE", "DOCUMENT_DATE": "DATE",

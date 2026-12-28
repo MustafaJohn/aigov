@@ -60,6 +60,8 @@ const NON_PERSON_ROLE_WORDS = new Set([
   'unknown', 'none', 'corporate', 'commercial', 'litigation', 'finance', 'legal', 'reception',
   'accounts', 'admin', 'support', 'payroll', 'compliance', 'management', 'security', 'facilities',
   'operations', 'sales', 'marketing', 'procurement', 'it', 'hr',
+  'current', 'savings', 'saving', 'checking', 'deposit', 'personal', 'business', 'joint',
+  'student', 'basic', 'classic', 'premier', 'platinum', 'client', 'trust', 'escrow',
 ]);
 
 const STOPWORDS = new Set([
@@ -69,7 +71,8 @@ const STOPWORDS = new Set([
 ]);
 
 const STRUCTURED_CONFIDENCE_1 = new Set([
-  'NI_NUMBER', 'SORT_CODE', 'ACCOUNT_NUMBER', 'CREDIT_CARD', 'UK_POSTCODE', 'EMAIL', 'DRIVING_LICENCE',
+  'NI_NUMBER', 'SORT_CODE', 'ACCOUNT_NUMBER', 'IBAN', 'SWIFT_BIC', 'ROUTING_CODE', 'MRZ',
+  'CREDIT_CARD', 'UK_POSTCODE', 'EMAIL', 'DRIVING_LICENCE', 'DATE_OF_BIRTH',
 ]);
 const COMPOSITE_PROSE_PATTERNS = new Set([
   'INDIRECT_IDENTIFIER', 'BUSINESS_INFO', 'OPINION_ALLEGATION', 'PERSONAL_ATTRIBUTE',
@@ -85,9 +88,9 @@ const CAPS_HEADING_REGEX =
 const ROLE_NAME = `${NAME_TOKEN}(?: +${NAME_TOKEN}){1,2}`;
 const ROLE_PREFIX_REGEX = new RegExp(
   '\\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Fee\\s+Earner|Partner|Director|Witness|' +
-    'Author|Client|Party(?:\\s+[A-Z])?|Name|Full\\s+Name|First\\s+Name|Middle\\s+Name|Forename|Surname|' +
+    'Author|Client|Party(?:\\s+[A-Z])?|Name|Full\\s+Name|First\\s+Name|Middle\\s+Name|Forename|Surname|Former\\s+Name|Previous\\s+Name|New\\s+Name|Maiden\\s+Name|Account\\s+(?:Name|Holder)|' +
     'Candidate|Employee|Applicant|Executive|Prepared\\s+by|Signed\\s+by|Attn|Attention|Dear)\\b' +
-    `[ \\t]*[:\\-–][ \\t]*(?:(?:Mr|Mrs|Ms|Miss|Dr)\\.?[ \\t]+)?(${ROLE_NAME})(?!\\w)`,
+    `[ \\t]*[:\\-–|=][ \\t]*(?:(?:Mr|Mrs|Ms|Miss|Dr)\\.?[ \\t]+)?(${ROLE_NAME})(?!\\w)`,
   'gi'
 );
 
@@ -167,6 +170,79 @@ class EntityRegistry {
   }
 }
 
+const CROSS_BLOCK_RULES: Array<{ label: RegExp; type: string; value: RegExp }> = [
+  {
+    label: /^(?:passport|ppt|e-?passport)(?:\s+(?:no\.?|number|num|id))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'PASSPORT',
+    value: /^[A-Z0-9][A-Z0-9-]{5,12}$/i,
+  },
+  {
+    label: /^(?:driving\s+licen[cs]e|driver(?:'?s)?\s+licen[cs]e|dl\s+no\.?|driver\s+no\.?)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'DRIVING_LICENCE',
+    value: /^[A-Z0-9][A-Z0-9\s-]{6,20}$/i,
+  },
+  {
+    label: /^(?:iban(?:\s+(?:no\.?|number|code))?|international\s+bank\s+account(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'IBAN',
+    value: /^[A-Z]{2}\d{2}(?:[ \t-]?[A-Z0-9]{2,4}){3,8}$/i,
+  },
+  {
+    label: /^(?:swift(?:\s*(?:\/|-|\s+or\s+)?\s*bic)?|bic(?:\s*(?:\/|-|\s+or\s+)?\s*swift)?|swift\s*code|bic\s*code|bank\s+identifier\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'SWIFT_BIC',
+    value: /^[A-Z]{4}[ \t]?[A-Z]{2}[ \t]?[A-Z0-9]{2}(?:[ \t]?[A-Z0-9]{3})?$/i,
+  },
+  {
+    label: /^(?:ifsc(?:\s+code)?|bsb(?:\s+(?:no\.?|number|code))?|aba(?:\s+(?:routing|no\.?|number))?|routing\s+(?:no\.?|number|code)|branch\s+code|micr(?:\s+code)?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'ROUTING_CODE',
+    value: /^[A-Z0-9][A-Z0-9\s-]{4,14}[A-Z0-9]$/i,
+  },
+  {
+    label: /^(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\s+society)\s+)?(?:acc(?:ount)?(?:\s+(?:no\.?|number|num|id|#))?|acct?\.?|a\/c(?:\s+(?:no\.?|number))?|roll(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'ACCOUNT_NUMBER',
+    value: /^(?:(?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{3,6}|\d{2}(?:[ -]\d{2}){3}|\d{4}[ -]\d{4}(?:[ -]\d{4})?(?:[ -]\d{1,4})?|\d{3}[ -]\d{3}[ -]\d{2,6}|\d{6,18})$/i,
+  },
+  {
+    label: /^(?:sort(?:\s+code)?|s\/c|bank\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'SORT_CODE',
+    value: /^(?:\d{2}[-\s]\d{2}[-\s]\d{2}|\d{6})$/,
+  },
+  {
+    label: /^(?:national\s+insurance(?:\s+(?:no\.?|number))?|ni(?:\s+(?:no\.?|number))?|nino)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'NI_NUMBER',
+    value: /^(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\s-]?\d{2}[\s-]?\d{2}[\s-]?\d{2}[\s-]?[A-D]$/i,
+  },
+  {
+    label: /^(?:dob|d\.o\.b\.?|d\/o\/b|date\s+of\s+birth|birth\s*date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'DATE_OF_BIRTH',
+    value: /^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}[ \t]+\d{1,2}[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4}|\d{8})$/i,
+  },
+  {
+    label: /^(?:date\s+of\s+(?:issue|expiry|expiration|marriage|civil\s+partnership|death|divorce|adoption|registration|decree\s+absolute|final\s+order|grant)|issue\s+date|expiry\s+date|expiration\s+date|valid\s+(?:from|until|to)|statement\s+date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'DOCUMENT_DATE',
+    value: /^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4})$/i,
+  },
+  {
+    label: /^(?:student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\s+personal)?|slc|employee|staff|payroll|works|dbs(?:\s+certificate)?|disclosure|acro|pnc|gro|entry|register|home\s+office|ho|share|brp|brc|uan|gwf|vaf|ihs|cos|cas|uln|utr|paye|nhs|mrn|title|land\s+registry|lpa|opg|cop|council\s+tax|mpan|mprn|meter(?:\s+serial)?|policy|claim|mortgage|loan|certificate|national\s+id(?:entity)?|identity\s+card|id\s+card|firearms?(?:\s+certificate)?|shotgun(?:\s+certificate)?|benefit|universal\s+credit|ssn|tin|pan|nid|aadhaar|uidai|application|customer|client|member(?:ship)?|reference|ref|id)(?:\s*(?:no\.?|number|num|id|code|ref(?:erence)?))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$/i,
+    type: 'REFERENCE',
+    value: /^[A-Z0-9][A-Z0-9\s\-/.]{2,26}[A-Z0-9]$/i,
+  },
+];
+
+function crossBlockEntities(prevText: string, currBid: string, currText: string): DetectedEntity[] {
+  const prev = prevText.trim();
+  const curr = currText.trim();
+  if (!prev || !curr || curr.length > 36 || !/\d/.test(curr)) return [];
+  for (const rule of CROSS_BLOCK_RULES) {
+    if (rule.label.test(prev) && rule.value.test(curr)) {
+      const start = currText.indexOf(curr);
+      const s = start >= 0 ? start : 0;
+      const conf = STRUCTURED_CONFIDENCE_1.has(rule.type) ? 1.0 : 0.96;
+      return [makeEntity(currBid, s, s + curr.length, curr, rule.type, conf, 'confident')];
+    }
+  }
+  return [];
+}
+
 export function detectEntities(docIR: DocumentIR): DetectionResult {
   const blocks = new Map<string, string>();
   const blockOrder = new Map<string, number>();
@@ -237,7 +313,7 @@ export function detectEntities(docIR: DocumentIR): DetectionResult {
         let s = m.index;
         for (let gi = 1; gi < m.length; gi++) {
           if (m[gi] !== undefined) {
-            const off = m[0].indexOf(m[gi]);
+            const off = m[0].lastIndexOf(m[gi]);
             value = m[gi];
             s = m.index + (off >= 0 ? off : 0);
             break;
@@ -248,7 +324,7 @@ export function detectEntities(docIR: DocumentIR): DetectionResult {
         const lead = value.indexOf(trimmed);
         s += lead >= 0 ? lead : 0;
         const e = s + trimmed.length;
-        if (spec.validate && !spec.validate(trimmed)) continue;
+        if (spec.validate && !spec.validate(trimmed, m[0])) continue;
         const conf = STRUCTURED_CONFIDENCE_1.has(pName)
           ? 1.0
           : COMPOSITE_PROSE_PATTERNS.has(pName)
@@ -269,6 +345,14 @@ export function detectEntities(docIR: DocumentIR): DetectionResult {
         if (hasCapsWord(c.text)) cands.push(c);
       }
     }
+  }
+
+  // 3b. Cross-block label -> value detection (PDF/DOCX table cells and multi-line forms)
+  const blockEntries = [...blocks.entries()];
+  for (let i = 0; i < blockEntries.length - 1; i++) {
+    const [, prevText] = blockEntries[i];
+    const [currBid, currText] = blockEntries[i + 1];
+    cands.push(...crossBlockEntities(prevText, currBid, currText));
   }
 
   // 4. Filter public & deceased spans

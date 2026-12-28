@@ -72,7 +72,10 @@ LABEL_WORDS = {"attendance", "note", "tel", "telephone", "email", "e-mail", "pho
                "consent", "application", "appendix", "annex", "between", "recitals", "background", "summary",
                # email/memo header labels
                "from", "to", "subject", "re", "fw", "fwd", "cc", "bcc", "sent", "received"}
-STRUCTURED_CONFIDENCE_1 = {"NI_NUMBER", "SORT_CODE", "ACCOUNT_NUMBER", "CREDIT_CARD", "UK_POSTCODE", "EMAIL", "DRIVING_LICENCE"}
+STRUCTURED_CONFIDENCE_1 = {
+    "NI_NUMBER", "SORT_CODE", "ACCOUNT_NUMBER", "IBAN", "SWIFT_BIC", "ROUTING_CODE", "MRZ",
+    "CREDIT_CARD", "UK_POSTCODE", "EMAIL", "DRIVING_LICENCE", "DATE_OF_BIRTH",
+}
 COMPOSITE_PROSE_PATTERNS = {"INDIRECT_IDENTIFIER", "BUSINESS_INFO", "OPINION_ALLEGATION", "PERSONAL_ATTRIBUTE"}
 HIGH_PRIORITY_STRUCTURED = set(PATTERNS.keys()) - COMPOSITE_PROSE_PATTERNS
 FUNCTION_WORDS = {"the", "your", "our", "their", "and", "for", "with", "from", "this", "that", "into", "onto", "upon"}
@@ -552,17 +555,30 @@ class DetectionEngine:
     # ------------------------------------------------------------------------------------------
     @staticmethod
     def _cross_block_id(prev_text: str, curr_bid: str, curr_text: str) -> List[DetectedEntity]:
-        """Match an ID value sitting alone on the block immediately after a Passport/Driving Licence label."""
+        """Match an ID, financial number, DOB, or reference sitting alone in the block right after its label."""
         prev = prev_text.strip()
         curr = curr_text.strip()
-        if not curr or len(curr) > 24 or not any(ch.isdigit() for ch in curr):
+        if not prev or not curr or len(curr) > 36 or not any(ch.isdigit() for ch in curr):
             return []
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9\s-]{4,20}[A-Z0-9]", curr):
-            return []
-        if re.match(r"(?i)^(?:passport|ppt)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–]?$", prev):
-            return [_entity(curr_bid, 0, len(curr), curr, "PASSPORT", 0.96)]
-        if re.match(r"(?i)^(?:driving\s+licen[cs]e|driver\s+licence)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–]?$", prev):
-            return [_entity(curr_bid, 0, len(curr), curr, "DRIVING_LICENCE", 0.96)]
+        rules = (
+            (r"(?i)^(?:passport|ppt|e-?passport)(?:\s+(?:no\.?|number|num|id))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "PASSPORT", r"(?i)^[A-Z0-9][A-Z0-9-]{5,12}$"),
+            (r"(?i)^(?:driving\s+licen[cs]e|driver(?:'?s)?\s+licen[cs]e|dl\s+no\.?|driver\s+no\.?)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DRIVING_LICENCE", r"(?i)^[A-Z0-9][A-Z0-9\s-]{6,20}$"),
+            (r"(?i)^(?:iban(?:\s+(?:no\.?|number|code))?|international\s+bank\s+account(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "IBAN", r"(?i)^[A-Z]{2}\d{2}(?:[ \t-]?[A-Z0-9]{2,4}){3,8}$"),
+            (r"(?i)^(?:swift(?:\s*(?:\/|-|\s+or\s+)?\s*bic)?|bic(?:\s*(?:\/|-|\s+or\s+)?\s*swift)?|swift\s*code|bic\s*code|bank\s+identifier\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "SWIFT_BIC", r"(?i)^[A-Z]{4}[ \t]?[A-Z]{2}[ \t]?[A-Z0-9]{2}(?:[ \t]?[A-Z0-9]{3})?$"),
+            (r"(?i)^(?:ifsc(?:\s+code)?|bsb(?:\s+(?:no\.?|number|code))?|aba(?:\s+(?:routing|no\.?|number))?|routing\s+(?:no\.?|number|code)|branch\s+code|micr(?:\s+code)?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "ROUTING_CODE", r"(?i)^[A-Z0-9][A-Z0-9\s-]{4,14}[A-Z0-9]$"),
+            (r"(?i)^(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\s+society)\s+)?(?:acc(?:ount)?(?:\s+(?:no\.?|number|num|id|#))?|acct?\.?|a\/c(?:\s+(?:no\.?|number))?|roll(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "ACCOUNT_NUMBER", r"(?i)^(?:(?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{3,6}|\d{2}(?:[ -]\d{2}){3}|\d{4}[ -]\d{4}(?:[ -]\d{4})?(?:[ -]\d{1,4})?|\d{3}[ -]\d{3}[ -]\d{2,6}|\d{6,18})$"),
+            (r"(?i)^(?:sort(?:\s+code)?|s\/c|bank\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "SORT_CODE", r"^(?:\d{2}[-\s]\d{2}[-\s]\d{2}|\d{6})$"),
+            (r"(?i)^(?:national\s+insurance(?:\s+(?:no\.?|number))?|ni(?:\s+(?:no\.?|number))?|nino)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "NI_NUMBER", r"(?i)^(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\s-]?\d{2}[\s-]?\d{2}[\s-]?\d{2}[\s-]?[A-D]$"),
+            (r"(?i)^(?:dob|d\.o\.b\.?|d\/o\/b|date\s+of\s+birth|birth\s*date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DATE_OF_BIRTH", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}[ \t]+\d{1,2}[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4}|\d{8})$"),
+            (r"(?i)^(?:date\s+of\s+(?:issue|expiry|expiration|marriage|civil\s+partnership|death|divorce|adoption|registration|decree\s+absolute|final\s+order|grant)|issue\s+date|expiry\s+date|expiration\s+date|valid\s+(?:from|until|to)|statement\s+date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DOCUMENT_DATE", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4})$"),
+            (r"(?i)^(?:student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\s+personal)?|slc|employee|staff|payroll|works|dbs(?:\s+certificate)?|disclosure|acro|pnc|gro|entry|register|home\s+office|ho|share|brp|brc|uan|gwf|vaf|ihs|cos|cas|uln|utr|paye|nhs|mrn|title|land\s+registry|lpa|opg|cop|council\s+tax|mpan|mprn|meter(?:\s+serial)?|policy|claim|mortgage|loan|certificate|national\s+id(?:entity)?|identity\s+card|id\s+card|firearms?(?:\s+certificate)?|shotgun(?:\s+certificate)?|benefit|universal\s+credit|ssn|tin|pan|nid|aadhaar|uidai|application|customer|client|member(?:ship)?|reference|ref|id)(?:\s*(?:no\.?|number|num|id|code|ref(?:erence)?))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "REFERENCE", r"(?i)^[A-Z0-9][A-Z0-9\s\-/.]{2,26}[A-Z0-9]$"),
+        )
+        for label_rx, ent_type, val_rx in rules:
+            if re.match(label_rx, prev) and re.fullmatch(val_rx, curr):
+                start = curr_text.find(curr)
+                s = start if start >= 0 else 0
+                conf = 1.0 if ent_type in STRUCTURED_CONFIDENCE_1 else 0.96
+                return [_entity(curr_bid, s, s + len(curr), curr, ent_type, conf)]
         return []
 
     def _structured(self, bid: str, text: str) -> List[DetectedEntity]:
@@ -572,8 +588,14 @@ class DetectionEngine:
                 g = next((i for i in range(1, (p["regex"].groups or 0) + 1) if m.group(i)), 0)
                 s, e = m.span(g)
                 value = text[s:e]
-                if p.get("validate") and not p["validate"](value):
-                    continue
+                if p.get("validate"):
+                    validator = p["validate"]
+                    try:
+                        ok = validator(value, m.group(0))
+                    except TypeError:
+                        ok = validator(value)
+                    if not ok:
+                        continue
                 conf = 1.0 if p_name in STRUCTURED_CONFIDENCE_1 else (0.90 if p_name in COMPOSITE_PROSE_PATTERNS else 0.96)
                 tier = "uncertain" if p_name in ("OPINION_ALLEGATION", "INDIRECT_IDENTIFIER") else "confident"
                 out.append(_entity(bid, s, e, value, p_name, conf, tier))

@@ -118,7 +118,7 @@ function scanText(
       }
       const trimmed = val.trim();
       if (!trimmed) continue;
-      if (p.validate && !p.validate(trimmed)) continue;
+      if (p.validate && !p.validate(trimmed, m[0])) continue;
       blockSet.add(`${p.label.toLowerCase()} '${trimmed}'`);
     }
   }

@@ -122,7 +122,11 @@ export function generateTypedPlaceholder(
   else if (prefix === 'PHYSICAL ADDRESS') prefix = 'ADDRESS';
   else if (prefix === 'UK POSTCODE') prefix = 'POSTCODE';
   else if (prefix === 'MATTER REF') prefix = 'MATTER';
-  else if (prefix === 'DATE OF BIRTH') prefix = 'DATE';
+  else if (prefix === 'DATE OF BIRTH' || prefix === 'DOCUMENT DATE') prefix = 'DATE';
+  else if (prefix === 'SWIFT BIC') prefix = 'SWIFT';
+  else if (prefix === 'ROUTING CODE') prefix = 'ROUTING CODE';
+  else if (prefix === 'IBAN') prefix = 'IBAN';
+  else if (prefix === 'MRZ') prefix = 'MRZ';
   else if (prefix === 'IHS REFERENCE' || prefix === 'IHS REF') prefix = 'IHS';
   else if (prefix === 'CREDIT CARD' || prefix === 'CARD') prefix = 'CARD';
   else if (prefix === 'REFERENCE' || prefix === 'REF') prefix = 'REF';
