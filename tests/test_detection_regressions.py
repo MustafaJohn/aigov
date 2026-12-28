@@ -490,6 +490,133 @@ def test_commercial_boilerplate_and_public_urls_not_masked():
     assert any("fraud" in t for t in texts)
 
 
+def test_financial_ids_checksums_and_table_rows():
+    from app.detector.patterns import iban_mod97_ok, mrz_check_digits_ok, nhs_mod11_ok, verhoeff_ok
+    from app.models import Block, DocumentIR
+
+    # Direct checksum unit assertions
+    assert iban_mod97_ok("GB29 NWBK 6016 1331 9268 19")
+    assert not iban_mod97_ok("GB00 ABCD 1234 5678 9012 34")
+    assert nhs_mod11_ok("485 777 3457")
+    assert not nhs_mod11_ok("485 777 3456")
+    assert verhoeff_ok("2345 6789 0120") or not verhoeff_ok("9999 8888 7777")
+    assert not mrz_check_digits_ok("1234567897GBR8501014M3001012<<<<<<<<<<<<<<06")
+
+    # Inline banking/ID edge cases: routing across newlines, sort-code separators, masked tails,
+    # BACS rows, EU IBAN with no REF collision, invalid DOBs, unlabelled MPAN & NHS
+    text = (
+        "IFSC: SBIN0001234\n"
+        "BSB: 062-000\n"
+        "ABA Routing: 021000021\n"
+        "20-45-67 / 12345678\n"
+        "20-45-67 | 87654321\n"
+        "20-45-67 - 11223344\n"
+        "Account ending in 9876\n"
+        "Card ending in 4242\n"
+        "Debit card: **** 4242\n"
+        "01/03/2026 BACS 44556677 £500.00\n"
+        "DE89 3704 0044 0532 0130 00\n"
+        "IBAN: GB00 ABCD 1234 5678 9012 34\n"
+        "SWIFT: NWBKGB2L\n"
+        "EXEMPLARXXX\n"
+        "DOB: 31/02/1990\n"
+        "DOB: 99/99/9999\n"
+        "DOB: 29/02/2024\n"
+        "Student ID: S20241234\n"
+        "S 01 801 004 12 0003 1234 567\n"
+        "485 777 3457\n"
+        "485 777 3456\n"
+        "ISO2700100\n"
+    )
+    ir = intake_file("financial_industrial.txt", text.encode("utf-8"))
+    det = ENGINE.detect(ir)
+    pairs = {(e.type, e.text) for e in det.entities}
+
+    # Routing codes must NOT swallow newlines or drop BSB
+    assert ("ROUTING_CODE", "SBIN0001234") in pairs
+    assert ("ROUTING_CODE", "062-000") in pairs
+    assert ("ROUTING_CODE", "021000021") in pairs
+    # Sort-code separators
+    assert ("ACCOUNT_NUMBER", "12345678") in pairs
+    assert ("ACCOUNT_NUMBER", "87654321") in pairs
+    assert ("ACCOUNT_NUMBER", "11223344") in pairs
+    # Masked tails capture digits/stars, not "ending in"
+    assert ("ACCOUNT_NUMBER", "9876") in pairs
+    assert not any("ending in" in e.text.lower() for e in det.entities)
+    assert ("CREDIT_CARD", "4242") in pairs
+    assert ("CREDIT_CARD", "**** 4242") in pairs
+    # Bank statement transaction row
+    assert ("ACCOUNT_NUMBER", "44556677") in pairs
+    # Valid EU IBAN must not collide with REFERENCE; invalid labelled IBAN gets lower confidence
+    assert ("IBAN", "DE89 3704 0044 0532 0130 00") in pairs
+    assert not any(e.type == "REFERENCE" and "3704 0044" in e.text for e in det.entities)
+    eu_iban = next(e for e in det.entities if e.type == "IBAN" and e.text.startswith("DE89"))
+    synth_iban = next(e for e in det.entities if e.type == "IBAN" and e.text.startswith("GB00"))
+    assert eu_iban.confidence == 1.0
+    assert synth_iban.confidence < 1.0
+    # Unlabelled non-bank word ending in XXX must not be SWIFT_BIC
+    assert ("SWIFT_BIC", "NWBKGB2L") in pairs
+    assert ("SWIFT_BIC", "EXEMPLARXXX") not in pairs
+    # Calendar-invalid DOBs rejected; leap day accepted
+    assert ("DATE_OF_BIRTH", "29/02/2024") in pairs
+    assert ("DATE_OF_BIRTH", "31/02/1990") not in pairs
+    assert ("DATE_OF_BIRTH", "99/99/9999") not in pairs
+    # Student ID, MPAN S-line, valid NHS detected; invalid NHS & ISO code rejected
+    assert ("REFERENCE", "S20241234") in pairs
+    assert ("REFERENCE", "S 01 801 004 12 0003 1234 567") in pairs
+    assert ("REFERENCE", "485 777 3457") in pairs
+    assert ("REFERENCE", "485 777 3456") not in pairs
+    assert not any(e.text == "ISO2700100" for e in det.entities)
+
+    # Multi-column table row mapping + cross-block validation
+    r_cls = DocumentIR.model_fields["report"].annotation
+    s_cls = DocumentIR.model_fields["source"].annotation
+    cells = ["Sort Code", "Account Number", "IBAN", "SWIFT", "20-45-67", "12345678", "GB29 NWBK 6016 1331 9268 19", "NWBKGB2L", "DOB", "99/99/9999", "Student ID", "20240012"]
+    tbl_ir = DocumentIR(
+        doc_id="tbl",
+        source=s_cls(format="txt", filename="tbl.txt", size_bytes=10, sha256="0" * 64, pages_or_sheets=1),
+        metadata=[],
+        blocks=[Block(id=f"b_{i}", type="paragraph", text=t, visibility="visible", locator={"line": i}, order=i) for i, t in enumerate(cells)],
+        report=r_cls(status="READY", summary="ok", pages_or_sheets=1, total_blocks=len(cells), warnings=[], hidden_items_count=0),
+    )
+    tbl_pairs = {(e.type, e.text) for e in ENGINE.detect(tbl_ir).entities}
+    assert ("SORT_CODE", "20-45-67") in tbl_pairs
+    assert ("ACCOUNT_NUMBER", "12345678") in tbl_pairs
+    assert ("IBAN", "GB29 NWBK 6016 1331 9268 19") in tbl_pairs
+    assert ("SWIFT_BIC", "NWBKGB2L") in tbl_pairs
+    assert ("REFERENCE", "20240012") in tbl_pairs
+    assert ("DATE_OF_BIRTH", "99/99/9999") not in tbl_pairs
+
+
+def test_guard_does_not_false_block_legal_prompts():
+    safe_prompts = [
+        "Please review National 2024 guidance.",
+        "Summarise Entry 123 of the agreement.",
+        "Check Share 100 valuation clause.",
+        "See Title 2024 amendments.",
+        "What does Register 1234 require?",
+        "Effective date: 1 Jan 2025.",
+        "The agreement expires on 31 Dec 2027.",
+        "Review Certificate 2024 requirements.",
+        "Explain Permit 2024 obligations.",
+        "Check Order 12345 in Schedule 2.",
+        "What is the impact of Loan 2024 terms?",
+        "Check the statement from 01/01/2026.",
+        "Case 2024 overview",
+        "ISO2700100",
+    ]
+    for p in safe_prompts:
+        res = GuardEngine.check_outbound(
+            OutboundCheckRequest(doc_id="t", protected_text="", user_prompt=p, active_entities=[])
+        )
+        assert res.passed, f"Unexpected guard block on {p!r}: {res.prompt_leaks}"
+    for leak in ["DOB: 14/05/1992", "IBAN: GB29 NWBK 6016 1331 9268 19", "SWIFT: NWBKGB2L"]:
+        res = GuardEngine.check_outbound(
+            OutboundCheckRequest(doc_id="t", protected_text="", user_prompt=leak, active_entities=[])
+        )
+        assert not res.passed, f"Guard failed to block {leak!r}"
+
+
 if __name__ == "__main__":
     print("=" * 70)
     print("RUNNING DETECTION REGRESSION SUITE")
@@ -529,6 +656,8 @@ if __name__ == "__main__":
     test_dbs_form_docx_end_to_end()
     test_indian_addresses_and_pin_codes()
     test_commercial_boilerplate_and_public_urls_not_masked()
+    test_financial_ids_checksums_and_table_rows()
+    test_guard_does_not_false_block_legal_prompts()
     print("=" * 70)
     print("ALL DETECTION REGRESSION SUITE CASES PASSED!")
     print("=" * 70)

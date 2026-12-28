@@ -28,7 +28,7 @@ export interface OutboundCheckResponse {
 }
 
 const GUARDED_PATTERNS = Object.keys(PATTERNS).filter(
-  (name) => name !== 'MONETARY_AMOUNT'
+  (name) => name !== 'MONETARY_AMOUNT' && name !== 'DOCUMENT_DATE'
 );
 
 const LABELS: Record<string, string> = {

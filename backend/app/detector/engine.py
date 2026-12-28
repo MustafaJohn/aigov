@@ -43,6 +43,7 @@ from app.detector.patterns import (
     PATTERNS, PLACEHOLDER_PREFIX, PERSON_TITLES_REGEX, PARTICLE_NAME_REGEX, SURNAME_FIRST_REGEX,
     COMPANY_REGEX, BANK_REGEX, PUBLIC_LEGAL_REFERENCE_REGEX, PUBLIC_INSTITUTION_REGEX,
     GLOSSED_PUBLIC_BODY_REGEX, CITED_CASE_NAME_REGEX, DECEASED_PERSON_REGEX, classify_gdpr_category,
+    strong_structured_confidence,
 )
 
 # A NER span containing one of these whole words is a court, venue or standard clause heading
@@ -67,6 +68,10 @@ LABEL_WORDS = {"attendance", "note", "tel", "telephone", "email", "e-mail", "pho
                "certificate", "photocard", "paper", "style", "old", "applicant", "declaration",
                "identification", "passport", "driving", "licence", "license", "biometric", "residence",
                "permit", "valid", "issue", "expiry",
+               # financial & official ID field labels (prevents spaCy tagging labels as ORGANISATION)
+               "iban", "swift", "bic", "ifsc", "bsb", "aba", "routing", "micr", "nino",
+               "student", "learner", "brp", "brc", "utr", "paye", "nhs", "mpan", "mprn",
+               "dbs", "acro", "ssn", "aadhaar", "pan", "d.o.b.", "d/o/b",
                # document-structure headings
                "order", "judgment", "schedule", "exhibit", "defence", "particulars", "claim", "statement", "witness",
                "consent", "application", "appendix", "annex", "between", "recitals", "background", "summary",
@@ -90,8 +95,9 @@ _LOWER_NAME_SEQ = r"[a-zà-ÿ]{2,}(?:-[a-zà-ÿ]{2,})?(?: +[a-zà-ÿ]{2,}(?:-[a-
 ROLE_PREFIX_REGEX = re.compile(
     r"(?i:\b(?:Claimant|Respondent|Defendant|Plaintiff|Appellant|Solicitor|Counsel|Fee\s+Earner|Partner|Director|Witness|"
     r"Author|Client|Party(?:\s+[A-Z])?|Name|Full\s+Name|First\s+Name|Middle\s+Name|Forename|Surname|"
+    r"Former\s+Name|Previous\s+Name|New\s+Name|Maiden\s+Name|Account\s+(?:Name|Holder)|"
     r"Candidate|Employee|Applicant|Executive|Prepared\s+by|Signed\s+by|Attn|Attention|Dear)\b)"
-    rf"[ \t]*[:\-–][ \t]*(?:(?i:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+)?({_ROLE_NAME}|{_LOWER_NAME_SEQ})(?!\w)"
+    rf"[ \t]*[:\-–=][ \t]*(?:(?i:Mr|Mrs|Ms|Miss|Dr)\.?[ \t]+)?({_ROLE_NAME}|{_LOWER_NAME_SEQ})(?!\w)"
 )
 _LOWER_TITLE_NAME_RE = re.compile(
     rf"\b(?:mr|mrs|ms|miss|dr|prof)\.?[ \t]+({_LOWER_NAME_SEQ})\b"
@@ -103,7 +109,9 @@ PARENTHETICAL_ROLE_REGEX = re.compile(
 NON_PERSON_ROLE_WORDS = {"human", "resources", "team", "department", "division", "not", "provided", "applicable",
                          "unknown", "none", "corporate", "commercial", "litigation", "finance", "legal",
                          "reception", "accounts", "admin", "support", "payroll", "compliance", "management", "security",
-                         "facilities", "operations", "sales", "marketing", "procurement", "it", "hr"}
+                         "facilities", "operations", "sales", "marketing", "procurement", "it", "hr",
+                         "current", "savings", "saving", "checking", "deposit", "personal", "business", "joint",
+                         "student", "basic", "classic", "premier", "platinum", "client", "trust", "escrow"}
 
 def _verb_forms(*bases: str) -> Set[str]:
     """'call' -> call, calls, called, calling (the pipeline runs without a lemmatizer)."""
@@ -299,6 +307,7 @@ class DetectionEngine:
             _, prev_text = items[i]
             curr_bid, curr_text = items[i + 1]
             cands += self._cross_block_id(prev_text, curr_bid, curr_text)
+        cands += self._table_row_ids(items)
         return blocks, block_order, doc_lower_words, public, deceased_spans, deceased_names, cands
 
     def _finalize_detection(
@@ -553,33 +562,80 @@ class DetectionEngine:
     # ------------------------------------------------------------------------------------------
     # 2. Candidates
     # ------------------------------------------------------------------------------------------
-    @staticmethod
-    def _cross_block_id(prev_text: str, curr_bid: str, curr_text: str) -> List[DetectedEntity]:
+    _CROSS_BLOCK_RULES = (
+        (r"(?i)^(?:passport|ppt|e-?passport)(?:\s+(?:no\.?|number|num|id))?(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "PASSPORT", r"(?i)^[A-Z0-9][A-Z0-9-]{5,12}$"),
+        (r"(?i)^(?:driving\s+licen[cs]e|driver(?:'?s)?\s+licen[cs]e|dl\s+no\.?|driver\s+no\.?)(?:\s+(?:no\.?|number))?(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "DRIVING_LICENCE", r"(?i)^[A-Z0-9][A-Z0-9\s-]{6,20}$"),
+        (r"(?i)^(?:iban(?:\s+(?:no\.?|number|code))?|international\s+bank\s+account(?:\s+(?:no\.?|number))?)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "IBAN", r"(?i)^[A-Z]{2}\d{2}(?:[ \t-]?[A-Z0-9]{2,4}){3,8}$"),
+        (r"(?i)^(?:swift(?:\s*(?:\/|-|\s+or\s+)?\s*bic)?|bic(?:\s*(?:\/|-|\s+or\s+)?\s*swift)?|swift\s*code|bic\s*code|bank\s+identifier\s+code)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "SWIFT_BIC", r"(?i)^[A-Z]{4}[ \t]?[A-Z]{2}[ \t]?[A-Z0-9]{2}(?:[ \t]?[A-Z0-9]{3})?$"),
+        (r"(?i)^(?:ifsc(?:\s+code)?|bsb(?:\s+(?:no\.?|number|code))?|aba(?:\s+(?:routing|no\.?|number))?|routing\s+(?:no\.?|number|code)|branch\s+code|micr(?:\s+code)?)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "ROUTING_CODE", r"(?i)^[A-Z0-9][A-Z0-9 \t-]{4,14}[A-Z0-9]$"),
+        (r"(?i)^(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\s+society)\s+)?(?:acc(?:ount)?(?:\s+(?:no\.?|number|num|id|#))?|acct?\.?|a\/c(?:\s+(?:no\.?|number))?|roll(?:\s+(?:no\.?|number))?)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "ACCOUNT_NUMBER", r"(?i)^(?:(?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{3,6}|\d{2}(?:[ -]\d{2}){3}|\d{4}[ -]\d{4}(?:[ -]\d{4})?(?:[ -]\d{1,4})?|\d{3}[ -]\d{3}[ -]\d{2,6}|\d{6,18})$"),
+        (r"(?i)^(?:sort(?:\s+code)?|s\/c|bank\s+code)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "SORT_CODE", r"^(?:\d{2}[-\s]\d{2}[-\s]\d{2}|\d{6})$"),
+        (r"(?i)^(?:national\s+insurance(?:\s+(?:no\.?|number))?|ni(?:\s+(?:no\.?|number))?|nino)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "NI_NUMBER", r"(?i)^(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\s-]?\d{2}[\s-]?\d{2}[\s-]?\d{2}[\s-]?[A-D]$"),
+        (r"(?i)^(?:dob|d\.o\.b\.?|d\/o\/b|date\s+of\s+birth|birth\s*date)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "DATE_OF_BIRTH", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}[ \t]+\d{1,2}[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4}|\d{8})$"),
+        (r"(?i)^(?:date\s+of\s+(?:issue|expiry|expiration|marriage|civil\s+partnership|death|divorce|adoption|registration|decree\s+absolute|final\s+order|grant)|issue\s+date|expiry\s+date|expiration\s+date|valid\s+(?:from|until|to)|statement\s+date)(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "DOCUMENT_DATE", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4})$"),
+        (r"(?i)^(?:student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\s+personal)?|slc|employee|staff|payroll|works|dbs(?:\s+certificate)?|disclosure|acro|pnc|gro|entry|register|home\s+office|ho|share|brp|brc|uan|gwf|vaf|ihs|cos|cas|uln|utr|paye|nhs|mrn|title|land\s+registry|lpa|opg|cop|council\s+tax|mpan|mprn|meter(?:\s+serial)?|policy|claim|mortgage|loan|certificate|national\s+id(?:entity)?|identity\s+card|id\s+card|firearms?(?:\s+certificate)?|shotgun(?:\s+certificate)?|benefit|universal\s+credit|ssn|tin|pan|nid|aadhaar|uidai|application|customer|client|member(?:ship)?|reference|ref|id)(?:\s*(?:no\.?|number|num|id|code|ref(?:erence)?))?(?:\s*\([^)\n]{0,160}\))?\s*[:#\-–|=]?$", "REFERENCE", r"(?i)^[A-Z0-9][A-Z0-9 \t\-/.]{1,26}[A-Z0-9]$"),
+    )
+
+    @classmethod
+    def _is_cross_block_label(cls, text: str) -> bool:
+        t = text.strip()
+        return bool(t) and any(re.match(rx, t) for rx, _, _ in cls._CROSS_BLOCK_RULES)
+
+    @classmethod
+    def _cross_block_id(cls, prev_text: str, curr_bid: str, curr_text: str) -> List[DetectedEntity]:
         """Match an ID, financial number, DOB, or reference sitting alone in the block right after its label."""
         prev = prev_text.strip()
         curr = curr_text.strip()
         if not prev or not curr or len(curr) > 36 or not any(ch.isdigit() for ch in curr):
             return []
-        rules = (
-            (r"(?i)^(?:passport|ppt|e-?passport)(?:\s+(?:no\.?|number|num|id))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "PASSPORT", r"(?i)^[A-Z0-9][A-Z0-9-]{5,12}$"),
-            (r"(?i)^(?:driving\s+licen[cs]e|driver(?:'?s)?\s+licen[cs]e|dl\s+no\.?|driver\s+no\.?)(?:\s+(?:no\.?|number))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DRIVING_LICENCE", r"(?i)^[A-Z0-9][A-Z0-9\s-]{6,20}$"),
-            (r"(?i)^(?:iban(?:\s+(?:no\.?|number|code))?|international\s+bank\s+account(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "IBAN", r"(?i)^[A-Z]{2}\d{2}(?:[ \t-]?[A-Z0-9]{2,4}){3,8}$"),
-            (r"(?i)^(?:swift(?:\s*(?:\/|-|\s+or\s+)?\s*bic)?|bic(?:\s*(?:\/|-|\s+or\s+)?\s*swift)?|swift\s*code|bic\s*code|bank\s+identifier\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "SWIFT_BIC", r"(?i)^[A-Z]{4}[ \t]?[A-Z]{2}[ \t]?[A-Z0-9]{2}(?:[ \t]?[A-Z0-9]{3})?$"),
-            (r"(?i)^(?:ifsc(?:\s+code)?|bsb(?:\s+(?:no\.?|number|code))?|aba(?:\s+(?:routing|no\.?|number))?|routing\s+(?:no\.?|number|code)|branch\s+code|micr(?:\s+code)?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "ROUTING_CODE", r"(?i)^[A-Z0-9][A-Z0-9\s-]{4,14}[A-Z0-9]$"),
-            (r"(?i)^(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\s+society)\s+)?(?:acc(?:ount)?(?:\s+(?:no\.?|number|num|id|#))?|acct?\.?|a\/c(?:\s+(?:no\.?|number))?|roll(?:\s+(?:no\.?|number))?)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "ACCOUNT_NUMBER", r"(?i)^(?:(?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{3,6}|\d{2}(?:[ -]\d{2}){3}|\d{4}[ -]\d{4}(?:[ -]\d{4})?(?:[ -]\d{1,4})?|\d{3}[ -]\d{3}[ -]\d{2,6}|\d{6,18})$"),
-            (r"(?i)^(?:sort(?:\s+code)?|s\/c|bank\s+code)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "SORT_CODE", r"^(?:\d{2}[-\s]\d{2}[-\s]\d{2}|\d{6})$"),
-            (r"(?i)^(?:national\s+insurance(?:\s+(?:no\.?|number))?|ni(?:\s+(?:no\.?|number))?|nino)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "NI_NUMBER", r"(?i)^(?:[A-CEGHJ-PR-TW-Z]{2}|QQ)[\s-]?\d{2}[\s-]?\d{2}[\s-]?\d{2}[\s-]?[A-D]$"),
-            (r"(?i)^(?:dob|d\.o\.b\.?|d\/o\/b|date\s+of\s+birth|birth\s*date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DATE_OF_BIRTH", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}[ \t]+\d{1,2}[ \t]+\d{4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4}|\d{8})$"),
-            (r"(?i)^(?:date\s+of\s+(?:issue|expiry|expiration|marriage|civil\s+partnership|death|divorce|adoption|registration|decree\s+absolute|final\s+order|grant)|issue\s+date|expiry\s+date|expiration\s+date|valid\s+(?:from|until|to)|statement\s+date)(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "DOCUMENT_DATE", r"(?i)^(?:\d{4}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}|\d{1,2}[ \t]*[-\/.][ \t]*\d{1,2}[ \t]*[-\/.][ \t]*\d{2,4}|\d{1,2}(?:st|nd|rd|th)?[ \t]+(?:of[ \t]+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t,/-]+\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2}(?:st|nd|rd|th)?[ \t,]+\d{2,4})$"),
-            (r"(?i)^(?:student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\s+personal)?|slc|employee|staff|payroll|works|dbs(?:\s+certificate)?|disclosure|acro|pnc|gro|entry|register|home\s+office|ho|share|brp|brc|uan|gwf|vaf|ihs|cos|cas|uln|utr|paye|nhs|mrn|title|land\s+registry|lpa|opg|cop|council\s+tax|mpan|mprn|meter(?:\s+serial)?|policy|claim|mortgage|loan|certificate|national\s+id(?:entity)?|identity\s+card|id\s+card|firearms?(?:\s+certificate)?|shotgun(?:\s+certificate)?|benefit|universal\s+credit|ssn|tin|pan|nid|aadhaar|uidai|application|customer|client|member(?:ship)?|reference|ref|id)(?:\s*(?:no\.?|number|num|id|code|ref(?:erence)?))?(?:\s*\([^)]*\))?\s*[:#\-–|=]?$", "REFERENCE", r"(?i)^[A-Z0-9][A-Z0-9\s\-/.]{2,26}[A-Z0-9]$"),
-        )
-        for label_rx, ent_type, val_rx in rules:
+        for label_rx, ent_type, val_rx in cls._CROSS_BLOCK_RULES:
             if re.match(label_rx, prev) and re.fullmatch(val_rx, curr):
+                # Reject bare 4-digit calendar years after generic single-word labels (e.g. "Certificate" / "2024")
+                if ent_type == "REFERENCE" and re.fullmatch(r"(?:19|20)\d{2}", curr) and not re.search(
+                    r"(?i)\b(?:no\.?|number|num|id|code|ref(?:erence)?)\b|[:#|=]$", prev
+                ):
+                    continue
+                validator = PATTERNS.get(ent_type, {}).get("validate")
+                if validator:
+                    synth_full = f"{prev} {curr}"
+                    try:
+                        ok = validator(curr, synth_full)
+                    except TypeError:
+                        ok = validator(curr)
+                    if not ok:
+                        continue
                 start = curr_text.find(curr)
                 s = start if start >= 0 else 0
-                conf = 1.0 if ent_type in STRUCTURED_CONFIDENCE_1 else 0.96
+                conf = strong_structured_confidence(ent_type, curr, f"{prev} {curr}") if ent_type in STRUCTURED_CONFIDENCE_1 else 0.96
                 return [_entity(curr_bid, s, s + len(curr), curr, ent_type, conf)]
         return []
+
+    @classmethod
+    def _table_row_ids(cls, items: List[Tuple[str, str]]) -> List[DetectedEntity]:
+        """Map a header row of 2..8 consecutive label blocks to the immediately following row of value blocks."""
+        out: List[DetectedEntity] = []
+        n = len(items)
+        i = 0
+        while i < n:
+            if not cls._is_cross_block_label(items[i][1]):
+                i += 1
+                continue
+            j = i
+            while j < n and (j - i) < 8 and cls._is_cross_block_label(items[j][1]):
+                j += 1
+            width = j - i
+            if 2 <= width <= 8 and j + width <= n:
+                # Only treat as a horizontal header row if the following `width` blocks are not all labels
+                vals = items[j:j + width]
+                if not all(cls._is_cross_block_label(v[1]) for v in vals):
+                    for col in range(width):
+                        label_text = items[i + col][1]
+                        val_bid, val_text = vals[col]
+                        out += cls._cross_block_id(label_text, val_bid, val_text)
+                    i = j + width
+                    continue
+            i = j
+        return out
 
     def _structured(self, bid: str, text: str) -> List[DetectedEntity]:
         out = []
@@ -596,7 +652,11 @@ class DetectionEngine:
                         ok = validator(value)
                     if not ok:
                         continue
-                conf = 1.0 if p_name in STRUCTURED_CONFIDENCE_1 else (0.90 if p_name in COMPOSITE_PROSE_PATTERNS else 0.96)
+                conf = (
+                    strong_structured_confidence(p_name, value, m.group(0))
+                    if p_name in STRUCTURED_CONFIDENCE_1
+                    else (0.90 if p_name in COMPOSITE_PROSE_PATTERNS else 0.96)
+                )
                 tier = "uncertain" if p_name in ("OPINION_ALLEGATION", "INDIRECT_IDENTIFIER") else "confident"
                 out.append(_entity(bid, s, e, value, p_name, conf, tier))
         return out
@@ -633,6 +693,8 @@ class DetectionEngine:
         for m in ROLE_PREFIX_REGEX.finditer(text):
             val = m.group(1)
             words = val.split()
+            if all(w.lower() in LABEL_WORDS for w in words):
+                continue
             if val.islower():
                 if len(words) >= 2 and not any(
                     self.nlp.vocab[w].is_stop or w in LABEL_WORDS or w in FUNCTION_WORDS or w in NON_PERSON_ROLE_WORDS
@@ -1353,11 +1415,13 @@ class DetectionEngine:
             def _prio(x: DetectedEntity) -> int:
                 if x.type in ("ONLINE_ID", "EMAIL"):
                     return -1
+                if x.type == "REFERENCE":
+                    return 1
                 if x.type in HIGH_PRIORITY_STRUCTURED:
                     return 0
                 if x.type not in PATTERNS:
-                    return 1
-                return 2
+                    return 2
+                return 3
 
             cleaned.sort(key=lambda x: (x.start, _prio(x), -x.confidence, -(x.end - x.start)))
             merged: List[DetectedEntity] = []

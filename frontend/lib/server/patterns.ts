@@ -97,8 +97,7 @@ function validateIban(value: string, fullMatch?: string): boolean {
   if (isLabelledMatch(value, fullMatch)) {
     const upper = compact.toUpperCase();
     const expected = IBAN_LENGTHS[upper.slice(0, 2)];
-    // Allow synthetic IBANs under an explicit IBAN label as long as shape & length are plausible
-    if (expected) return upper.length === expected || (upper.length >= 14 && upper.length <= 34);
+    if (expected) return upper.length === expected;
     return true;
   }
   // Unlabelled: require uppercase + ISO length + MOD-97 checksum
@@ -122,16 +121,17 @@ function validateSwiftBic(value: string, fullMatch?: string): boolean {
   if (compact !== upper) return false;
   if (!ISO_COUNTRY_CODES.has(country)) return false;
   const hasLocationDigit = /\d/.test(upper.slice(6, 8));
-  const hasHeadOfficeSuffix = upper.length === 11 && upper.endsWith('XXX');
+  const hasHeadOfficeSuffix = upper.length === 11 && upper.endsWith('XXX') && /\d/.test(upper);
   return hasLocationDigit || hasHeadOfficeSuffix;
 }
 
 function validateRoutingCode(value: string, fullMatch?: string): boolean {
+  if (/[\r\n]/.test(value)) return false;
   const compact = value.replace(/[\s-]/g, '');
   if (isLabelledMatch(value, fullMatch)) {
     return compact.length >= 5 && compact.length <= 15 && countDigits(compact) >= 4;
   }
-  // Unlabelled: strict Indian IFSC format (e.g. HDFC0001234, SBIN0000300)
+  // Unlabelled: strict uppercase Indian IFSC format (e.g. HDFC0001234, SBIN0000300)
   return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(compact) && countDigits(compact) >= 4;
 }
 
@@ -141,7 +141,93 @@ function validateAccountNumber(value: string, fullMatch?: string): boolean {
     return countDigits(value) >= 4 && isLabelledMatch(value, fullMatch);
   }
   const digits = value.replace(/[\s-]/g, '');
+  if (/^\d{4}$/.test(digits) && isLabelledMatch(value, fullMatch)) return true;
   return /^\d{6,18}$/.test(digits);
+}
+
+function validateCard(value: string, fullMatch?: string): boolean {
+  const trimmed = value.trim();
+  if (/^(?:\*{4,}|X{4,}|•{4,})[ \t-]?\d{4}$/i.test(trimmed)) {
+    return isLabelledMatch(value, fullMatch);
+  }
+  if (/^\d{4}$/.test(trimmed)) {
+    return isLabelledMatch(value, fullMatch);
+  }
+  return luhnOk(trimmed);
+}
+
+const VERHOEFF_D: number[][] = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],
+  [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
+  [3, 4, 0, 1, 2, 8, 9, 5, 6, 7],
+  [4, 0, 1, 2, 3, 9, 5, 6, 7, 8],
+  [5, 9, 8, 7, 6, 0, 4, 3, 2, 1],
+  [6, 5, 9, 8, 7, 1, 0, 4, 3, 2],
+  [7, 6, 5, 9, 8, 2, 1, 0, 4, 3],
+  [8, 7, 6, 5, 9, 3, 2, 1, 0, 4],
+  [9, 8, 7, 6, 5, 4, 3, 2, 1, 0],
+];
+const VERHOEFF_P: number[][] = [
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  [1, 5, 7, 6, 2, 8, 3, 0, 9, 4],
+  [5, 8, 0, 3, 7, 9, 6, 1, 4, 2],
+  [8, 9, 1, 6, 0, 4, 3, 5, 2, 7],
+  [9, 4, 5, 3, 1, 2, 6, 8, 7, 0],
+  [4, 2, 8, 6, 5, 7, 3, 9, 0, 1],
+  [2, 7, 9, 3, 8, 0, 6, 4, 1, 5],
+  [7, 0, 4, 6, 9, 1, 3, 2, 5, 8],
+];
+const NON_PII_REF_PREFIXES = new Set([
+  'ISO', 'RFC', 'GDPR', 'VER', 'REV', 'DOC', 'SEC', 'ART', 'STD', 'SKU',
+  'EXT', 'ERR', 'FIG', 'APP', 'SCH', 'PAR', 'CLA', 'EN', 'BS', 'HTTP',
+]);
+const MONTH_MAP: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+export function nhsMod11Ok(value: string): boolean {
+  const digits = value.replace(/[\s-]/g, '');
+  if (!/^\d{10}$/.test(digits) || /^(\d)\1{9}$/.test(digits)) return false;
+  let total = 0;
+  for (let i = 0; i < 9; i++) total += Number(digits[i]) * (10 - i);
+  let check = 11 - (total % 11);
+  if (check === 11) check = 0;
+  if (check === 10) return false;
+  return check === Number(digits[9]);
+}
+
+export function verhoeffOk(value: string): boolean {
+  const digits = value.replace(/[\s-]/g, '');
+  if (!/^[2-9]\d{11}$/.test(digits)) return false;
+  let c = 0;
+  for (let i = 0; i < digits.length; i++) {
+    c = VERHOEFF_D[c][VERHOEFF_P[i % 8][Number(digits[digits.length - 1 - i])]];
+  }
+  return c === 0;
+}
+
+function mrzCheckDigit(field: string): number {
+  const weights = [7, 3, 1];
+  let total = 0;
+  for (let i = 0; i < field.length; i++) {
+    const ch = field.charCodeAt(i);
+    const val = ch >= 48 && ch <= 57 ? ch - 48 : ch >= 65 && ch <= 90 ? ch - 55 : 0;
+    total += val * weights[i % 3];
+  }
+  return total % 10;
+}
+
+export function mrzCheckDigitsOk(value: string): boolean {
+  const line = value.trim().toUpperCase();
+  if (line.length !== 44 || /^(?:P<|I<|A<|C<|V<)/.test(line)) return false;
+  if (!/\d/.test(line[9]) || !/\d/.test(line[19]) || !/\d/.test(line[27])) return false;
+  return (
+    mrzCheckDigit(line.slice(0, 9)) === Number(line[9]) &&
+    mrzCheckDigit(line.slice(13, 19)) === Number(line[19]) &&
+    mrzCheckDigit(line.slice(21, 27)) === Number(line[27])
+  );
 }
 
 function validateIdWithDigits(minDigits: number) {
@@ -149,35 +235,82 @@ function validateIdWithDigits(minDigits: number) {
 }
 
 function validateReference(value: string, fullMatch?: string): boolean {
-  if (countDigits(value) < 1) return false;
+  const trimmed = value.trim();
+  if (countDigits(trimmed) < 1) return false;
   if (!isLabelledMatch(value, fullMatch)) {
-    const trimmed = value.trim();
+    const compact = trimmed.replace(/[\s-]/g, '');
+    if (/^\d{3}[ -]\d{3}[ -]\d{4}$/.test(trimmed)) return nhsMod11Ok(trimmed);
+    if (/^[2-9]\d{3}[ -]\d{4}[ -]\d{4}$/.test(trimmed)) return verhoeffOk(trimmed);
     // Under JS /gi, enforce uppercase on unlabelled PAN / prefixed IDs to avoid lowercase false positives.
     if (/^[A-Za-z]{5}\d{4}[A-Za-z]$/.test(trimmed)) {
       return /^[A-Z]{5}\d{4}[A-Z]$/.test(trimmed);
     }
-    if (/^[A-Za-z]{2,5}[-\s]?\d{6,12}[A-Za-z]?$/.test(trimmed)) {
-      return /^[A-Z]{2,5}[-\s]?\d{6,12}[A-Z]?$/.test(trimmed);
+    const pm = /^([A-Za-z]{2,5})\d{6,12}[A-Za-z]?$/.exec(compact);
+    if (pm) {
+      return trimmed === trimmed.toUpperCase() && !NON_PII_REF_PREFIXES.has(pm[1]);
     }
   }
   return true;
 }
 
-function validateDob(value: string): boolean {
-  const compact = value.trim();
-  if (/^\d{8}$/.test(compact)) {
-    // Either YYYYMMDD or DDMMYYYY
-    const y1 = Number(compact.slice(0, 4));
-    const m1 = Number(compact.slice(4, 6));
-    const d1 = Number(compact.slice(6, 8));
-    const validYmd = y1 >= 1900 && y1 <= 2099 && m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31;
-    const d2 = Number(compact.slice(0, 2));
-    const m2 = Number(compact.slice(2, 4));
-    const y2 = Number(compact.slice(4, 8));
-    const validDmy = y2 >= 1900 && y2 <= 2099 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31;
-    return validYmd || validDmy;
+function tryDate(y: number, m: number, d: number): boolean {
+  if (y < 1880 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function expandYear(y: number): number {
+  return y < 100 ? (y >= 30 ? 1900 + y : 2000 + y) : y;
+}
+
+export function validCalendarDate(value: string): boolean {
+  const s = value.trim();
+  if (/^\d{8}$/.test(s)) {
+    return (
+      tryDate(Number(s.slice(0, 4)), Number(s.slice(4, 6)), Number(s.slice(6, 8))) ||
+      tryDate(Number(s.slice(4, 8)), Number(s.slice(2, 4)), Number(s.slice(0, 2)))
+    );
   }
-  return countDigits(compact) >= 4;
+  let m = /^(\d{4})[ \t]*[-\/.][ \t]*(\d{1,2})[ \t]*[-\/.][ \t]*(\d{1,2})$/.exec(s);
+  if (m) return tryDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = /^(\d{1,2})[ \t]*[-\/. ][ \t]*(\d{1,2})[ \t]*[-\/. ][ \t]*(\d{2,4})$/.exec(s);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const y = expandYear(Number(m[3]));
+    return tryDate(y, b, a) || tryDate(y, a, b);
+  }
+  m = /^(\d{1,2})(?:st|nd|rd|th)?[ \t,\-/]+(?:of[ \t]+)?([A-Za-z]{3})[a-z]*\.?[ \t,\-/]+(\d{2,4})$/i.exec(s);
+  if (m) {
+    const mon = MONTH_MAP[m[2].toLowerCase()];
+    return Boolean(mon && tryDate(expandYear(Number(m[3])), mon, Number(m[1])));
+  }
+  m = /^([A-Za-z]{3})[a-z]*\.?[ \t]+(\d{1,2})(?:st|nd|rd|th)?[ \t,]+(\d{2,4})$/i.exec(s);
+  if (m) {
+    const mon = MONTH_MAP[m[1].toLowerCase()];
+    return Boolean(mon && tryDate(expandYear(Number(m[3])), mon, Number(m[2])));
+  }
+  return false;
+}
+
+function validateDob(value: string): boolean {
+  return validCalendarDate(value);
+}
+
+export function strongStructuredConfidence(patternName: string, value: string, fullMatch = ''): number {
+  if (patternName === 'IBAN') return ibanMod97Ok(value) ? 1.0 : 0.92;
+  if (patternName === 'MRZ') return mrzCheckDigitsOk(value) ? 1.0 : 0.92;
+  if (patternName === 'SWIFT_BIC') {
+    return !isLabelledMatch(value, fullMatch) || /\d/.test(value) ? 1.0 : 0.92;
+  }
+  if (patternName === 'CREDIT_CARD') return luhnOk(value) ? 1.0 : 0.92;
+  if (patternName === 'ACCOUNT_NUMBER') {
+    return /ending|[*•x]{4}/i.test(value) || value.replace(/\D/g, '').length === 4 ? 0.92 : 1.0;
+  }
+  if (patternName === 'ROUTING_CODE') {
+    return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(value.replace(/[\s-]/g, '')) ? 1.0 : 0.94;
+  }
+  return 1.0;
 }
 
 function makePattern(
@@ -231,9 +364,9 @@ export const PATTERNS: Record<string, PatternSpec> = {
     validateSwiftBic
   ),
   ROUTING_CODE: makePattern(
-    '\\b(?:IFSC(?:\\s+code)?|BSB(?:\\s+(?:no\\.?|number|code))?|ABA(?:\\s+(?:routing|no\\.?|number))?|routing\\s+(?:no\\.?|number|code)|fedwire(?:\\s+code)?|transit\\s+(?:no\\.?|number)|institution\\s+(?:no\\.?|number)|branch\\s+code|micr(?:\\s+code)?)' +
+    '\\b(?:IFSC(?:[ \\t]+code)?|BSB(?:[ \\t]+(?:no\\.?|number|code))?|ABA(?:[ \\t]+(?:routing|no\\.?|number))?|routing[ \\t]+(?:no\\.?|number|code)|fedwire(?:[ \\t]+code)?|transit[ \\t]+(?:no\\.?|number)|institution[ \\t]+(?:no\\.?|number)|branch[ \\t]+code|micr(?:[ \\t]+code)?)' +
       SEP_SRC +
-      '([A-Z0-9][A-Z0-9\\s-]{4,14}[A-Z0-9])\\b' +
+      '([A-Z0-9][A-Z0-9 \\t-]{4,14}[A-Z0-9])\\b' +
       '|\\b([A-Z]{4}0[A-Z0-9]{6})\\b',
     'gi',
     'Bank Routing / IFSC / BSB',
@@ -247,24 +380,27 @@ export const PATTERNS: Record<string, PatternSpec> = {
   SORT_CODE: makePattern(
     '\\b(?:sort(?:\\s+code)?|s\\/c|bank\\s+code)(?:\\s*\\([^)\\n]{1,30}\\))?\\s*[:\\-–#|=]?\\s*(\\d{2}[-\\s]\\d{2}[-\\s]\\d{2}|\\d{6})\\b' +
       `|\\b(?:${BANK_CONTEXT_SRC})\\b[^.\\n]{0,30}?(\\d{2}-\\d{2}-\\d{2})\\b` +
-      '|\\b(\\d{2}-\\d{2}-\\d{2})(?=(?:\\s*[,\\/|]\\s*|\\s+(?:acct?|account(?:\\s+no\\.?)?)?\\s*[:#\\-|=]?\\s*)\\d{6,10}(?:[ \\t]?\\d{4})?\\b)',
+      '|\\b(\\d{2}-\\d{2}-\\d{2})(?=(?:[ \\t]*[,\\/|\\-–][ \\t]*|[ \\t]+(?:acct?|account(?:\\s+no\\.?)?)?[ \\t]*[:#\\-|=]?[ \\t]*)\\d{6,10}(?:[ \\t]?\\d{4})?\\b)',
     'gi',
     'Sort Code'
   ),
   ACCOUNT_NUMBER: makePattern(
     '\\b(?:(?:bank|current|savings?|client|trust|deposit|loan|mortgage|joint|business|card|member|building\\s+society)\\s+)?(?:acc(?:ount)?(?:\\s+(?:no\\.?|number|num|id|#))?|acct?\\.?|a\\/c(?:\\s+(?:no\\.?|number))?|roll(?:\\s+(?:no\\.?|number))?|bs\\s+roll)' +
-      '(?:\\s*\\([^)\\n]{1,35}\\))?\\s*[:#\\-–|=]?\\s*' +
-      '((?:\\*{4,}|X{4,}|•{4,})[ \\t-]?\\d{3,6}|ending(?:\\s+in)?\\s+\\d{4}|\\d{2}(?:[ -]\\d{2}){3}|\\d{4}[ -]\\d{4}(?:[ -]\\d{4})?(?:[ -]\\d{1,4})?|\\d{3}[ -]\\d{3}[ -]\\d{2,6}|\\d{6,18})\\b' +
-      '|(?<=\\b\\d{2}-\\d{2}-\\d{2}[ \\t,\\/|]+)(\\d{4}[ -]?\\d{4}|\\d{8})\\b',
+      '(?:\\s*\\([^)\\n]{1,35}\\))?[ \\t]*[:#\\-–|=]?[ \\t]*(?:ending(?:\\s+in)?[ \\t]+)?' +
+      '((?:\\*{4,}|X{4,}|•{4,})[ \\t-]?\\d{3,6}|\\d{2}(?:[ -]\\d{2}){3}|\\d{4}[ -]\\d{4}(?:[ -]\\d{4})?(?:[ -]\\d{1,4})?|\\d{3}[ -]\\d{3}[ -]\\d{2,6}|\\d{6,18}|(?<=ending[ \\t])\\d{4}|(?<=in[ \\t])\\d{4})\\b' +
+      '|(?:\\b\\d{2}-\\d{2}-\\d{2}(?:[ \\t]*[,\\/|\\-–][ \\t]*|[ \\t]+))(\\d{4}[ -]?\\d{4}|\\d{8})\\b' +
+      '|\\b(?:BACS|CHAPS|FPS|GIRO|FASTER\\s+PAYMENTS?|DIRECT\\s+DEBIT|STANDING\\s+ORDER|TRANSFER\\s+(?:TO|FROM)|TFR\\s+(?:TO|FROM))[ \\t]+(\\d{8})\\b',
     'gi',
     'Bank Account No.',
     validateAccountNumber
   ),
   CREDIT_CARD: makePattern(
-    '\\b(?:\\d{4}[-\\s]?){3}\\d{4}\\b',
-    'g',
+    '\\b((?:\\d{4}[-\\s]?){3}\\d{4})\\b' +
+      '|\\b(?:(?:debit|credit|payment|bank)\\s+)?(?:card|visa|mastercard|amex)(?:\\s+(?:no\\.?|number))?[ \\t]*(?:[:#\\-–|=][ \\t]*|(?:ending(?:\\s+in)?)[ \\t]+)' +
+      '((?:\\*{4,}|X{4,}|•{4,})[ \\t-]?\\d{4}|\\d{4})\\b',
+    'gi',
     'Card Number',
-    luhnOk
+    validateCard
   ),
   UK_POSTCODE: makePattern(
     '\\b[A-Z]{1,2}\\d[A-Z\\d]?\\s*\\d[A-Z]{2}\\b',
@@ -321,13 +457,13 @@ export const PATTERNS: Record<string, PatternSpec> = {
     'Phone Number'
   ),
   PASSPORT: makePattern(
-    '\\b(?:passport|ppt|e-?passport)(?:\\s+(?:no\\.?|number|num|id))?(?:\\s*\\([^)\\n]{0,60}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9-]{5,12})\\b',
+    '\\b(?:passport|ppt|e-?passport)(?:\\s+(?:no\\.?|number|num|id))?(?:\\s*\\([^)\\n]{0,160}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9-]{5,12})\\b',
     'gi',
     'Passport Number',
     validateIdWithDigits(4)
   ),
   DRIVING_LICENCE: makePattern(
-    '\\b(?:driving\\s+licen[cs]e|driver(?:\'?s)?\\s+licen[cs]e|dl\\s+no\\.?|driver\\s+no\\.?|licen[cs]e\\s+no\\.?)(?:\\s+(?:no\\.?|number))?(?:\\s*\\([^)\\n]{0,40}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9\\s-]{6,20})\\b|\\b([A-Z]{5}\\d{6}[A-Z0-9]{5})\\b',
+    '\\b(?:driving\\s+licen[cs]e|driver(?:\'?s)?\\s+licen[cs]e|dl\\s+no\\.?|driver\\s+no\\.?|licen[cs]e\\s+no\\.?)(?:\\s+(?:no\\.?|number))?(?:\\s*\\([^)\\n]{0,160}\\))?\\s*[:#\\-–|=]?\\s*([A-Z0-9][A-Z0-9\\s-]{6,20})\\b|\\b([A-Z]{5}\\d{6}[A-Z0-9]{5})\\b',
     'gi',
     'Driving Licence No.',
     validateIdWithDigits(4)
@@ -371,35 +507,52 @@ export const PATTERNS: Record<string, PatternSpec> = {
   ),
   REFERENCE: makePattern(
     '\\b((?:IHS|GWF|BRP|BRC|UAN|UTR|VAF|COS|CAS|LPA|DBS|ACRO)[-\\s]?\\d{6,12}[A-Z]?)\\b' +
-      '|\\b(?:(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|member|' +
-      'student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\\s+personal)?|slc|student\\s+loan|' +
-      'employee|staff|payroll|works|personnel|participant|subject|donor|pseudonym|' +
-      'council\\s+tax(?:\\s+account)?|property|tenancy|landlord|pension|tax|self[\\s-]?assessment|p60|p45|national|' +
-      'transaction|order|invoice|payment|account\\s+ref|mortgage|loan|portfolio|shareholder|investor|' +
-      'visa(?:\\s+application)?|home\\s+office|ho|share|e-?visa|certificate\\s+of\\s+sponsorship|' +
-      'dbs(?:\\s+certificate)?|disclosure|update\\s+service|acro|crb|crime|cad|deed\\s+poll|' +
+      '|\\b(?:' +
+      '(?:student|learner|pupil|candidate|enrol+ment|matriculation|ucas(?:\\s+personal)?|slc|student\\s+loan|' +
+      'employee|staff|payroll|works|personnel|participant|donor|pseudonym|' +
+      'council\\s+tax(?:\\s+account)?|account\\s+ref|self[\\s-]?assessment|p60|p45|' +
+      'visa(?:\\s+application)?|home\\s+office|share|e-?visa|certificate\\s+of\\s+sponsorship|' +
+      'dbs(?:\\s+certificate)?|update\\s+service|acro|crb|deed\\s+poll|' +
       'firearms?(?:\\s+certificate)?|shotgun(?:\\s+certificate)?|birth\\s+cert(?:ificate)?|marriage\\s+cert(?:ificate)?|death\\s+cert(?:ificate)?|adoption\\s+cert(?:ificate)?|' +
-      'national\\s+id(?:entity)?(?:\\s+card)?|identity\\s+card|id\\s+card|electoral|voter|benefit|universal\\s+credit|housing\\s+benefit|' +
-      'title|land\\s+registry|power\\s+of\\s+attorney|meter(?:\\s+serial)?|supply|utility|hospital|medical\\s+record|' +
-      'certificate|registration|licen[cs]e|permit|entry|register|system|id|' +
-      'UAN|GWF|VAF|IHS|COS|CAS|ULN|SLC|BRP(?:\\s+card)?|BRC|UTR|PAYE|' +
+      'national\\s+id(?:entity)?(?:\\s+card)?|identity\\s+card|id\\s+card|universal\\s+credit|housing\\s+benefit|' +
+      'land\\s+registry|power\\s+of\\s+attorney|meter(?:\\s+serial)?|medical\\s+record|' +
+      'policy|claim|case|booking|customer|client|patient|membership|member|invoice|order|transaction|payment|mortgage|loan|portfolio|shareholder|investor|application|reference|ref|entry|register|title|certificate|permit|national|supply|utility|hospital|electoral|voter|benefit|crime|cad|property|tenancy|landlord|pension|tax|disclosure|licen[cs]e|registration|subject|system|ho|id)' +
+      '[ \\t]+(?:no\\b\\.?|number|num|id|code|ref(?:erence)?\\b)' +
+      '|(?:UAN|GWF|VAF|IHS|COS|CAS|ULN|SLC|BRP(?:\\s+card)?|BRC|UTR|PAYE|' +
       'NHS|MRN|CHI|GMC|NMC|PNC|GRO|LPA|OPG|COP|' +
       'MPAN|MPRN|SRN|HIN|ISIN|SSN|TIN|PAN|NID|AADHAAR|UIDAI|SEVIS|I-?94|A-?Number)' +
-      '(?:\\s*(?:no\\b\\.?|number|num|id|code|ref(?:erence)?\\b))?)' +
-      '\\.?(?:\\s*\\([^)\\n]{1,40}\\))?\\s*(?:is\\s+)?[:#\\-–|=]?\\s*' +
+      '(?:[ \\t]*(?:no\\b\\.?|number|num|id|code|ref(?:erence)?\\b))?)' +
+      '\\.?(?:[ \\t]*\\([^)\\n]{1,40}\\))?[ \\t]*(?:is[ \\t]+)?[:#\\-–|=]?[ \\t]*' +
       '((?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9]{1,6}(?:[ \\t-][A-Z0-9]{2,6}){2,4}' +
       '|(?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9][A-Z0-9\\-/.]{2,10}[ \\t]+\\d{4,12}[A-Z]?' +
       '|(?=[A-Z0-9\\-/.]*\\d)[A-Z0-9][A-Z0-9\\-/.]{4,24}[A-Z0-9]' +
-      '|\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{4}' +
-      '|\\d{4}[\\s-]?\\d{4}[\\s-]?\\d{4}' +
-      '|\\d{5}[\\s-]?\\d{5}' +
-      '|(?=[A-Z0-9\\-/]*\\d)[A-Z0-9][A-Z0-9\\-/]{2,14})(?![\\w-])' +
-      '|\\b(\\d{3}\\/[A-Z]{1,2}\\d{4,6})\\b' +
-      '|\\b(\\d{4}(?:[-\\s]\\d{4}){3})\\b' +
+      '|\\d{3}[ \\t.-]?\\d{3}[ \\t.-]?\\d{4}' +
+      '|\\d{4}[ \\t-]?\\d{4}[ \\t-]?\\d{4}' +
+      '|\\d{5}[ \\t-]?\\d{5}' +
+      '|(?=[A-Z0-9\\-/]*\\d)[A-Z0-9][A-Z0-9\\-/]{1,14})(?![\\w-])' +
+      '|\\b(?:reference|ref|application|policy|claim|case|booking|customer|client|patient|membership|member|' +
+      'student|learner|pupil|candidate|enrol+ment|matriculation|employee|staff|payroll|works|personnel|' +
+      'participant|subject|donor|pseudonym|council\\s+tax|property|tenancy|landlord|pension|tax|national|' +
+      'transaction|order|invoice|payment|mortgage|loan|portfolio|shareholder|investor|visa|home\\s+office|ho|' +
+      'share|dbs|disclosure|acro|crb|crime|cad|electoral|voter|benefit|title|meter|supply|utility|hospital|' +
+      'certificate|registration|licen[cs]e|permit|entry|register|system|id)' +
+      '\\.?(?:[ \\t]*\\([^)\\n]{1,40}\\))?[ \\t]*[:#|=][ \\t]*' +
+      '((?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9]{1,6}(?:[ \\t-][A-Z0-9]{2,6}){2,4}' +
+      '|(?=[A-Z0-9\\-/.\\s]*\\d)[A-Z0-9][A-Z0-9\\-/.]{2,10}[ \\t]+\\d{4,12}[A-Z]?' +
+      '|(?=[A-Z0-9\\-/.]*\\d)[A-Z0-9][A-Z0-9\\-/.]{4,24}[A-Z0-9]' +
+      '|\\d{3}[ \\t.-]?\\d{3}[ \\t.-]?\\d{4}' +
+      '|\\d{4}[ \\t-]?\\d{4}[ \\t-]?\\d{4}' +
+      '|\\d{5}[ \\t-]?\\d{5}' +
+      '|(?=[A-Z0-9\\-/]*\\d)[A-Z0-9][A-Z0-9\\-/]{1,14})(?![\\w-])' +
+      '|\\b(S[ \\t]?\\d{2}[ \\t]?\\d{3}[ \\t]?\\d{3}[ \\t]?\\d{2}[ \\t]?\\d{4}[ \\t]?\\d{4}[ \\t]?\\d{3})\\b' +
+      '|\\b(\\d{3}\\/\\d?[A-Z]{1,2}\\d{4,6})\\b' +
+      '|\\b(\\d{3}[ -]\\d{3}[ -]\\d{4})\\b' +
+      '|(?<![A-Z]{2}\\d{2}[ \\t-])\\b(\\d{4}(?:[-\\s]\\d{4}){3})\\b' +
       '|\\b((?!000|666|9\\d\\d)\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4})\\b' +
       '|\\b([2-9]\\d{3}[ -]\\d{4}[ -]\\d{4})(?![ -]?\\d)\\b' +
       '|\\b([A-Z]{5}\\d{4}[A-Z])\\b' +
-      '|\\b([A-Z]{2,5}\\d{6,12}[A-Z]?)\\b',
+      '|\\b([A-Z]{2,5}\\d{6,12}[A-Z]?)\\b' +
+      '|\\b([A-Z]{2,3}\\/\\d{1,3})\\b(?!\\/)',
     'gi',
     'Reference Number',
     validateReference
