@@ -38,18 +38,22 @@ logger = logging.getLogger("aigov.api")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from gliner import GLiNER
+    detector_mode = os.getenv("DETECTOR_MODE", "gliner").strip().lower()
+    if detector_mode != "rules":
+        from gliner import GLiNER
 
-    model_name = os.getenv("GLINER_MODEL", "").strip() or MODEL_NAME
-    use_onnx = model_name.startswith("onnx-community/")
-    logger.info("Loading GLiNER model '%s' at startup (onnx=%s)...", model_name, use_onnx)
-    if use_onnx:
-        model = GLiNER.from_pretrained(model_name, load_onnx_model=True, onnx_model_file=ONNX_FILE)
+        model_name = os.getenv("GLINER_MODEL", "").strip() or MODEL_NAME
+        use_onnx = model_name.startswith("onnx-community/")
+        logger.info("Loading GLiNER model '%s' at startup (onnx=%s)...", model_name, use_onnx)
+        if use_onnx:
+            model = GLiNER.from_pretrained(model_name, load_onnx_model=True, onnx_model_file=ONNX_FILE)
+        else:
+            model = GLiNER.from_pretrained(model_name)
+        app.state.ner = model
+        set_gliner_model(model, model_name=model_name, use_onnx=use_onnx)
+        logger.info("GLiNER model '%s' loaded at startup.", model_name)
     else:
-        model = GLiNER.from_pretrained(model_name)
-    app.state.ner = model
-    set_gliner_model(model, model_name=model_name, use_onnx=use_onnx)
-    logger.info("GLiNER model '%s' loaded at startup.", model_name)
+        logger.info("DETECTOR_MODE=rules: skipping GLiNER startup load.")
     yield
 
 
@@ -93,11 +97,11 @@ def health_check():
     }
 
 @app.post("/api/documents/upload", response_model=IntakeResponse)
-async def upload_document(
+def upload_document(
     file: UploadFile = File(...)
 ):
     try:
-        content = await file.read()
+        content = file.file.read()
         filename = file.filename or "unknown.txt"
         
         # 1. Parse into standard IR & Gate report

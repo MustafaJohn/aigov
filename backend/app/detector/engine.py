@@ -1039,6 +1039,7 @@ class DetectionEngine:
             if c.id not in ner_ids or p.is_full:
                 known_names.update(x.lower() for x in (p.first, p.surname) if x)
         all_text = "\n".join(blocks.values())
+        paren_acronyms = set(re.findall(r"\(\s*([A-Z]{2,6})\s*\)", all_text))
         place_words = {w for c in cands if c.type == "PHYSICAL_ADDRESS" for w in re.findall(r"[A-Z][a-z]+", c.text)}
 
         def ordinary(word: str) -> bool:
@@ -1060,7 +1061,8 @@ class DetectionEngine:
                     continue
                 if words and sum(ordinary(w) for w in words) / len(words) >= 0.75:
                     continue
-                if c.text.isupper() and 2 <= len(c.text) <= 6 and self._is_acronym_of_ordinary_words(c.text, all_text, ordinary):
+                if c.text.isupper() and 2 <= len(c.text) <= 6 and c.text in paren_acronyms \
+                        and self._is_acronym_of_ordinary_words(c.text, all_text, ordinary):
                     continue
             kept.append(c)
         return kept
@@ -1250,6 +1252,7 @@ class DetectionEngine:
         initials with the full name counts; role terms such as ("the Company") are not aliases.
         """
         out: List[DetectedEntity] = []
+        block_lower = {bid: text.lower() for bid, text in blocks.items()}
         for c in cands:
             if c.type not in ("PERSON", "ORGANISATION"):
                 continue
@@ -1257,12 +1260,15 @@ class DetectionEngine:
             if not m or m.group(1):
                 continue
             term = m.group(2).strip()
+            term_low = term.lower()
             full_words = re.findall(r"[^\W_]+", c.text)
             term_words = re.findall(r"[^\W_]+", term)
             initials = "".join(w[0] for w in full_words if w[0].isupper()).upper()
             if not term_words or not (set(w.lower() for w in term_words) <= set(w.lower() for w in full_words) or term.upper() == initials):
                 continue
             for bid, text in blocks.items():
+                if term_low not in block_lower[bid]:
+                    continue
                 for occ in name_occurrences(text, term):
                     ent = _entity(bid, occ.start(), occ.end(), occ.group(), c.type, 0.90)
                     out.append(ent)
@@ -1285,15 +1291,19 @@ class DetectionEngine:
             if c.type == "ORGANISATION" and has_org_indicator(c.text)
         }
         out = []
+        block_lower = {bid: text.lower() for bid, text in blocks.items()}
         for stem, full_name in stem_to_full.items():
+            stem_low = stem.lower()
             if (
                 len(stem) < 3
-                or stem.lower() in FUNCTION_WORDS
-                or stem.lower() in ner_places
+                or stem_low in FUNCTION_WORDS
+                or stem_low in ner_places
                 or re.fullmatch(r"[A-Z]{2,}s?", stem)
             ):
                 continue
             for bid, text in blocks.items():
+                if stem_low not in block_lower[bid]:
+                    continue
                 for m in name_occurrences(text, stem):
                     ent = _entity(bid, m.start(), m.end(), m.group(), "ORGANISATION", 0.85, "uncertain")
                     out.append(ent)
@@ -1309,12 +1319,12 @@ class DetectionEngine:
                   alias_of: Dict[str, str]) -> None:
         """Numbered in reading order, from each span's final type."""
         registry = EntityRegistry()
+        by_id = {e.id: e for e in kept}
         alias_by_text: Dict[str, str] = {}
         for eid, full_name in alias_of.items():
-            for e in kept:
-                if e.id == eid:
-                    alias_by_text[" ".join(e.text.lower().split())] = full_name
-                    break
+            ent = by_id.get(eid)
+            if ent is not None:
+                alias_by_text[" ".join(ent.text.lower().split())] = full_name
         for e in sorted(kept, key=lambda e: (block_order.get(e.block_id, 0), e.start)):
             if e.type == "PERSON":
                 cl = assignment.get(e.id)
@@ -1343,6 +1353,7 @@ class DetectionEngine:
         taken: Dict[str, List[Tuple[int, int]]] = {}
         for e in kept:
             taken.setdefault(e.block_id, []).append((e.start, e.end))
+        block_lower = {bid: text.lower() for bid, text in blocks.items()}
         seen: Set[Tuple[str, str]] = set()
         added: List[DetectedEntity] = []
         for e in sorted(kept, key=lambda e: -len(e.text)):          # longest first, so 'Halden Ltd' beats 'Halden'
@@ -1350,11 +1361,16 @@ class DetectionEngine:
             if key in seen or len(e.text.strip()) < 2:
                 continue
             seen.add(key)
+            needle_low = e.text.lower()
+            is_name = e.type in ("PERSON", "ORGANISATION")
+            exact_rx = None if is_name else re.compile(rf"(?<![\w@.]){re.escape(e.text)}(?![\w@])")
             for bid, text in blocks.items():
-                if e.type in ("PERSON", "ORGANISATION"):
+                if needle_low not in block_lower[bid]:
+                    continue
+                if is_name:
                     hits = name_occurrences(text, e.text)
                 else:
-                    hits = re.finditer(rf"(?<![\w@.]){re.escape(e.text)}(?![\w@])", text)
+                    hits = exact_rx.finditer(text)
                 for m in hits:
                     span = m.span()
                     if any(_overlaps(span, t) for t in taken.get(bid, [])):
