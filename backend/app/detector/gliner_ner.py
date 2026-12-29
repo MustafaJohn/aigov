@@ -29,12 +29,13 @@ from app.models import DetectedEntity
 logger = logging.getLogger("aigov.detector.gliner_ner")
 
 # All GLiNER settings live right here in one place (no env-var sprawl).
-MODEL_NAME = "onnx-community/gliner_medium-v2.1"
+MODEL_NAME = "onnx-community/gliner_small-v2.1"
 USE_ONNX = True
 ONNX_FILE = "onnx/model.onnx"   # FP32; avoid onnx-community INT8/uint8 (drops lowercase-name scores)
 BASE_THRESHOLD = 0.50
-BATCH_SIZE = 4
+BATCH_SIZE = 1
 PACK_CHARS = 1400
+MAX_WORDS_PER_CHUNK = 300   # keeps chunks safely under GLiNER's 384-token limit (avoids silent truncation)
 EMIT_LOCATIONS = False
 INCLUDE_JOB_TITLES = False
 _SEP = "\n\n"
@@ -126,10 +127,10 @@ def collapse_ws_with_map(text: str) -> Tuple[str, List[int], List[int]]:
     return "".join(out_chars), orig_starts, orig_ends
 
 
-def split_collapsed(text: str, max_chars: int) -> List[Tuple[int, int]]:
-    """Split a collapsed string into (start, end) slices each <= max_chars."""
+def split_collapsed(text: str, max_chars: int, max_words: int = MAX_WORDS_PER_CHUNK) -> List[Tuple[int, int]]:
+    """Split a collapsed string into (start, end) slices each <= max_chars and <= max_words."""
     n = len(text)
-    if n <= max_chars:
+    if n <= max_chars and len(text.split()) <= max_words:
         return [(0, n)]
     slices: List[Tuple[int, int]] = []
     s = 0
@@ -141,8 +142,15 @@ def split_collapsed(text: str, max_chars: int) -> List[Tuple[int, int]]:
                 sp = text.rfind(". ", s, e)
             if sp > s + 200:
                 e = sp + 1
+        # Enforce word ceiling so GLiNER never silently truncates past 384 tokens.
+        sub = text[s:e]
+        words = list(re.finditer(r"\S+", sub))
+        if len(words) > max_words:
+            e = s + words[max_words - 1].end()
         slices.append((s, e))
         s = e
+        while s < n and text[s].isspace():
+            s += 1
     return slices
 
 
@@ -178,7 +186,6 @@ def build_label_config(cfg: GLiNERConfig) -> Tuple[Dict[str, str], Dict[str, flo
         "person": "PERSON",
         "organisation": "ORGANISATION",
         "address": "PHYSICAL_ADDRESS",
-        "location": "GPE",
         "health condition": "HEALTH_DATA",
         "trade union": "SPECIAL_CATEGORY",
         "criminal offence": "CRIMINAL_DATA",
@@ -187,11 +194,13 @@ def build_label_config(cfg: GLiNERConfig) -> Tuple[Dict[str, str], Dict[str, flo
         "person": bt,
         "organisation": max(bt, 0.60),
         "address": max(bt, 0.55),
-        "location": max(bt, 0.55),
         "health condition": max(bt, 0.72),
         "trade union": max(bt, 0.72),
         "criminal offence": max(bt, 0.78),
     }
+    if cfg.emit_locations:
+        label_map["location"] = "GPE"
+        min_scores["location"] = max(bt, 0.55)
     if cfg.include_job_titles:
         label_map["job title"] = "PERSONAL_ATTRIBUTE"
         min_scores["job title"] = max(bt, 0.85)
@@ -282,8 +291,20 @@ class GLiNERExtractor:
         sorted_texts = [packed[i][0] for i in order]
 
         t0 = time.perf_counter()
-        if hasattr(self.model, "batch_predict_entities"):
+        if hasattr(self.model, "inference"):
             all_preds: List[List[Dict[str, Any]]] = []
+            for i in range(0, len(sorted_texts), self.cfg.batch_size):
+                batch = sorted_texts[i:i + self.cfg.batch_size]
+                all_preds.extend(
+                    self.model.inference(
+                        batch,
+                        self.labels,
+                        threshold=self.min_fetch_threshold,
+                        batch_size=len(batch),
+                    )
+                )
+        elif hasattr(self.model, "batch_predict_entities"):
+            all_preds = []
             for i in range(0, len(sorted_texts), self.cfg.batch_size):
                 batch = sorted_texts[i:i + self.cfg.batch_size]
                 all_preds.extend(
